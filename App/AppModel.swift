@@ -57,6 +57,9 @@ final class AppModel {
     }
     private(set) var mcpState: MCPHTTPServer.State = .stopped
     private var server: MCPHTTPServer?
+    /// Bumped on every restart; a server's state callback carries its generation, so a
+    /// callback from a replaced server can't overwrite the state of its successor.
+    private var serverGeneration = 0
 
     var mcpEndpoint: String { "http://127.0.0.1:\(mcpPort)/mcp" }
 
@@ -85,6 +88,8 @@ final class AppModel {
     }
 
     func restartServer() {
+        serverGeneration += 1
+        let generation = serverGeneration
         server?.stop()
         server = nil
         guard mcpEnabled else { mcpState = .stopped; return }
@@ -99,7 +104,10 @@ final class AppModel {
             await self?.widgetsChanged(select: id)
         }
         let server = MCPHTTPServer(mcp: mcp, port: port) { [weak self] state in
-            Task { @MainActor in self?.mcpState = state }
+            Task { @MainActor in
+                guard let self, self.serverGeneration == generation else { return }
+                self.mcpState = state
+            }
         }
         self.server = server
         server.start()

@@ -28,9 +28,10 @@ struct WidgetForgeApp: App {
                 .environment(model)
                 .frame(minWidth: 900, minHeight: 600)
                 // Taps on a widget's `link` nodes come here: on macOS, WidgetKit opens the
-                // widget's app with the URL rather than the browser. Pass web links on.
+                // widget's app with the URL rather than the browser. Pass every link on —
+                // http/https, mailto: and custom schemes alike.
                 .onOpenURL { url in
-                    if ["http", "https"].contains(url.scheme?.lowercased()) { NSWorkspace.shared.open(url) }
+                    NSWorkspace.shared.open(url)
                 }
                 // Deliver them to the open window instead of creating a new one per tap.
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
@@ -126,7 +127,10 @@ struct ContentView: View {
                 set: { if model.selectedDocument != nil { showInspector = $0 } }
             )) {
                 if let doc = model.selectedDocument {
+                    // The id resets the inspector's state (JSON pane text, version list)
+                    // when the selection moves to another document.
                     InspectorView(document: doc, tab: $inspectorTab)
+                        .id(doc.id)
                         .inspectorColumnWidth(min: 270, ideal: 310, max: 440)
                 }
             }

@@ -150,16 +150,21 @@ struct SpecProvider: AppIntentTimelineProvider {
         guard let doc else { return SpecEntry(date: .now, document: nil, context: .empty) }
 
         // Command sources only run in the app; it leaves their latest output for us.
-        let cached = store.loadCommandResults(doc.id).map { $0.merged(withFallback: store.loadCache(doc.id)) }
-            ?? store.loadCache(doc.id)
+        let commandResults = store.loadCommandResults(doc.id)
+        let urlCache = store.loadCache(doc.id)
+        let cached = commandResults?.merged(withFallback: urlCache) ?? urlCache
         // Extensions have a tight time budget; keep requests short and fall back to cache.
         let resolver = DataResolver(timeout: 8)
         var ctx = cached ?? .empty
         // Clicking a state button reloads the widget too; reuse data that's still fresh then,
         // so the click shows instantly. A refresh button asks for new data explicitly.
+        // The two caches age independently, so the oldest data decides: a widget with both
+        // command and network sources refetches when either goes stale.
         let maxAge = Double((refreshMinutes ?? doc.spec.effectiveRefreshMinutes) * 60 - 60)
-        let fresh = cached.map { c in
-            Date().timeIntervalSince(c.fetchedAt) < maxAge && doc.spec.dataSources.allSatisfy { c.values[$0.id] != nil }
+        let oldestFetch = [commandResults?.fetchedAt, urlCache?.fetchedAt].compactMap { $0 }.min()
+        let fresh = cached.flatMap { c in
+            guard let oldestFetch else { return false }
+            return Date().timeIntervalSince(oldestFetch) < maxAge && doc.spec.dataSources.allSatisfy { c.values[$0.id] != nil }
         } ?? false
         let refreshRequested = store.consumeRefreshRequest(doc.id)
         if fetch, refreshRequested || !fresh, !doc.spec.dataSources.isEmpty || hasImages(doc.spec) {
