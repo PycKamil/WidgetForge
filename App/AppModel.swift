@@ -37,8 +37,12 @@ final class AppModel {
     /// The widget waiting for the user to confirm its deletion.
     var pendingDeletion: WidgetDocument?
     var errorMessage: String?
-    /// Set when the running widget extension is an older build than the installed one.
-    private(set) var extensionWarning: String?
+    /// Set when the desktop widgets run an older build or the extension serves no timelines.
+    private(set) var extensionProblem: ExtensionProblem?
+    /// True while stale LaunchServices registrations are being removed.
+    private(set) var isRepairingWidgets = false
+    /// The first `.notServing` triggers a repair on its own; after that it's the user's call.
+    private var autoRepairAttempted = false
     private var extensionMonitor: Task<Void, Never>?
 
     // MARK: MCP server
@@ -70,6 +74,7 @@ final class AppModel {
         restartServer()
         startCommandScheduler()
         startLiveScheduler()
+        repairRegistrationsInBackground()
         startExtensionMonitor()
     }
 
@@ -101,7 +106,9 @@ final class AppModel {
         }
         let store = store, extensionExecutable = Self.extensionExecutable
         let mcp = WidgetMCPServer(store: store, resolver: resolver, statusNote: {
-            store.staleExtensionWarning(extensionExecutable: extensionExecutable)
+            store.extensionProblem(
+                extensionExecutable: extensionExecutable, runningSince: WidgetExtensionProcess.launchDate()
+            )?.message
         }) { [weak self] id in
             await self?.widgetsChanged(select: id)
         }
@@ -152,28 +159,58 @@ final class AppModel {
         .flatMap { Bundle(url: $0.appendingPathComponent("WidgetForgeWidget.appex")) }?.executableURL
 
     func checkExtension() {
-        extensionWarning = store.staleExtensionWarning(extensionExecutable: Self.extensionExecutable)
+        let problem = store.extensionProblem(
+            extensionExecutable: Self.extensionExecutable, runningSince: WidgetExtensionProcess.launchDate()
+        )
+        // Not serving is almost always stale registrations: repair once on our own.
+        if case .notServing = problem, !autoRepairAttempted, !isRepairingWidgets {
+            autoRepairAttempted = true
+            repairWidgets()
+            return
+        }
+        extensionProblem = problem
+    }
+
+    /// Fixes whatever `extensionProblem` reports: an old build only needs the extension
+    /// restarted; an extension that serves nothing needs its registrations repaired too.
+    func fixWidgetExtension() {
+        switch extensionProblem {
+        case .notServing: repairWidgets()
+        case .olderBuild, nil: restartWidgetExtension()
+        }
     }
 
     /// The extension process survives app rebuilds and keeps running old code; WidgetKit
     /// relaunches it from the installed build on the next timeline request.
-    func restartWidgetExtension() {
-        let pkill = Process()
-        pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        pkill.arguments = ["-f", "WidgetForgeWidget.appex/Contents/MacOS/WidgetForgeWidget"]
-        do {
-            try pkill.run()
-            pkill.waitUntilExit()
-        } catch {
-            errorMessage = "Couldn't restart the widget extension: \(error.localizedDescription)"
-            return
-        }
-        extensionWarning = nil
+    private func restartWidgetExtension() {
+        WidgetExtensionProcess.terminate()
+        extensionProblem = nil
         reloadWidgets()
         // The relaunched extension reports its build on its first timeline request.
         Task {
             try? await Task.sleep(for: .seconds(5))
             checkExtension()
+        }
+    }
+
+    /// Removes other WidgetForge copies from LaunchServices (off the main thread: it takes a
+    /// few seconds), then restarts the extension so macOS relaunches it from this copy.
+    func repairWidgets() {
+        guard !isRepairingWidgets else { return }
+        isRepairingWidgets = true
+        Task {
+            await Task.detached(priority: .userInitiated) { WidgetRegistrationRepair.repairIfStale() }.value
+            isRepairingWidgets = false
+            restartWidgetExtension()
+        }
+    }
+
+    /// At launch: earlier builds, archives and release copies leave LaunchServices records
+    /// that macOS may resolve the widget extension to. Silent when there are none.
+    private func repairRegistrationsInBackground() {
+        Task {
+            let repaired = await Task.detached(priority: .utility) { WidgetRegistrationRepair.repairIfStale() }.value
+            if repaired { reloadWidgets() }
         }
     }
 

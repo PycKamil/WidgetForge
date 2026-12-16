@@ -10,11 +10,7 @@ struct WidgetForgeApp: App {
     init() {
         // Before AppModel exists, so a second copy never starts the MCP server or schedulers.
         Self.handOffToRunningInstance()
-        // A rebuild changes the appex UUID; LaunchServices keeps the old records and
-        // chronod resolves the extension to a stale path. Clean them up when the
-        // extension isn't running (i.e. the registration is actually stale). Synchronous
-        // so it finishes before AppModel's schedulers relaunch the extension.
-        WidgetRegistrationRepair.repairIfStale()
+        // AppModel cleans up stale LaunchServices records of other copies in the background.
         _model = State(initialValue: AppModel())
     }
 
@@ -166,12 +162,12 @@ struct ContentView: View {
             }
             .animation(.easeInOut(duration: 0.18), value: model.selection)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let warning = model.extensionWarning {
-                    StaleExtensionBanner(message: warning)
+                if let problem = model.extensionProblem {
+                    StaleExtensionBanner(problem: problem)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .animation(.snappy, value: model.extensionWarning)
+            .animation(.snappy, value: model.extensionProblem)
             // On the detail column itself: nested deeper, the split view never shows it.
             .inspector(isPresented: Binding(
                 get: { showInspector && model.selectedDocument != nil },

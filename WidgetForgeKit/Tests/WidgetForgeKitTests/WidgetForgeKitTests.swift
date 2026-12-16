@@ -559,14 +559,76 @@ private let engine = TemplateEngine(context: sampleContext, locale: Locale(ident
         let built = Date(timeIntervalSince1970: 1_800_000_000)
         try FileManager.default.setAttributes([.modificationDate: built], ofItemAtPath: exe.path)
 
-        // No report yet: nothing to say.
-        #expect(store.staleExtensionWarning(extensionExecutable: exe) == nil)
-        // Launched from the installed binary.
-        store.saveExtensionStatus(ExtensionStatus(executableModified: built))
-        #expect(store.staleExtensionWarning(extensionExecutable: exe) == nil)
-        // Launched from a binary 35 minutes older than the installed one.
-        store.saveExtensionStatus(ExtensionStatus(executableModified: built.addingTimeInterval(-35 * 60)))
-        #expect(store.staleExtensionWarning(extensionExecutable: exe)?.contains("older build") == true)
+        let launched = built.addingTimeInterval(60)
+        let later = launched.addingTimeInterval(10)
+
+        // No extension running: nothing to say, whatever the last report was.
+        store.saveExtensionStatus(ExtensionStatus(executableModified: built.addingTimeInterval(-35 * 60), reportedAt: built))
+        #expect(store.extensionProblem(extensionExecutable: exe, runningSince: nil) == nil)
+        // Launched from the installed binary and reported it.
+        store.saveExtensionStatus(ExtensionStatus(executableModified: built, reportedAt: later))
+        #expect(store.extensionProblem(extensionExecutable: exe, runningSince: launched, now: later) == nil)
+        // A process launched before the rebuild runs old code, reported or not.
+        let early = built.addingTimeInterval(-35 * 60)
+        store.saveExtensionStatus(ExtensionStatus(executableModified: early.addingTimeInterval(-5), reportedAt: early.addingTimeInterval(1)))
+        let problem = store.extensionProblem(extensionExecutable: exe, runningSince: early, now: later)
+        #expect(problem == .olderBuild(running: early.addingTimeInterval(-5), installed: built))
+        #expect(problem?.message.contains("older build") == true)
+    }
+
+    @Test func detectsExtensionThatServesNoTimelines() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SpecStore(root: dir)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let exe = dir.appendingPathComponent("WidgetForgeWidget")
+        try Data().write(to: exe)
+        let built = Date(timeIntervalSince1970: 1_800_000_000)
+        try FileManager.default.setAttributes([.modificationDate: built], ofItemAtPath: exe.path)
+        let launched = built.addingTimeInterval(90)
+
+        // The last report came from a process of the previous build, before this one launched.
+        store.saveExtensionStatus(ExtensionStatus(executableModified: built.addingTimeInterval(-900), reportedAt: built.addingTimeInterval(-60)))
+        // Freshly launched: give it time to answer.
+        #expect(store.extensionProblem(extensionExecutable: exe, runningSince: launched, now: launched.addingTimeInterval(20)) == nil)
+        // Still silent after the grace period: it's not serving, not an older build.
+        let problem = store.extensionProblem(extensionExecutable: exe, runningSince: launched, now: launched.addingTimeInterval(120))
+        #expect(problem == .notServing(since: launched))
+        // Once it answers a timeline, all is well.
+        store.saveExtensionStatus(ExtensionStatus(executableModified: built, reportedAt: launched.addingTimeInterval(130)))
+        #expect(store.extensionProblem(extensionExecutable: exe, runningSince: launched, now: launched.addingTimeInterval(140)) == nil)
+    }
+
+    @Test func findsStaleLaunchServicesRecords() {
+        let current = "/Users/me/DerivedData/Debug/WidgetForge.app"
+        let rule = String(repeating: "-", count: 80)
+        let dump = """
+        \(rule)
+        bundle id:                  WidgetForge (0x1)
+        path:                       \(current) (0x3ae4)
+        identifier:                 com.example.widgetforge.app
+        \(rule)
+        plugin id:                  WidgetForge (0x2)
+        path:                       \(current)/Contents/PlugIns/WidgetForgeWidget.appex (0x3ae8)
+        identifier:                 com.example.widgetforge.app.widget
+        \(rule)
+        bundle id:                  WidgetForge (0x3)
+        path:                       /private/tmp/release-0.2.0/notarized/WidgetForge.app (0x3a58)
+        identifier:                 com.example.widgetforge.app
+        \(rule)
+        plugin id:                  WidgetForge (0x4)
+        path:                       /private/tmp/old build/WidgetForge.app/Contents/PlugIns/WidgetForgeWidget.appex (0x3a00)
+        identifier:                 com.example.widgetforge.app.widget
+        \(rule)
+        bundle id:                  Other (0x5)
+        path:                       /Applications/WidgetForgeLike.app (0x10)
+        identifier:                 com.example.widgetforge.application
+        """
+        let stale = LaunchServicesDump.stalePaths(in: dump, bundleID: "com.example.widgetforge.app", currentAppPath: current)
+        #expect(stale == [
+            "/private/tmp/release-0.2.0/notarized/WidgetForge.app",
+            "/private/tmp/old build/WidgetForge.app/Contents/PlugIns/WidgetForgeWidget.appex",
+        ])
     }
 
     @Test func mcpResultsCarryTheStatusNote() async throws {

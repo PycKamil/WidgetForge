@@ -164,21 +164,32 @@ public struct SpecStore: Sendable {
         try? Self.decoder.decode(ExtensionStatus.self, from: Data(contentsOf: extensionStatusURL))
     }
 
-    /// A warning when the running widget extension was launched from an older binary than the
-    /// one now installed at `extensionExecutable`; nil when it's current or hasn't reported yet.
-    public func staleExtensionWarning(extensionExecutable: URL?) -> String? {
-        guard let status = loadExtensionStatus(),
-              let installed = BuildStamp.modificationDate(of: extensionExecutable),
-              // ISO-8601 drops sub-second precision; real rebuilds are further apart.
-              installed.timeIntervalSince(status.executableModified) > 2
-        else { return nil }
-        let time = DateFormatter.localizedString(from: status.executableModified, dateStyle: .none, timeStyle: .short)
-        let newer = DateFormatter.localizedString(from: installed, dateStyle: .none, timeStyle: .short)
-        return """
-        The desktop widget extension is still running an older build (from \(time); the installed one is from \(newer)), \
-        so desktop widgets may not match previews. Restart it from the WidgetForge app, or run \
-        `pkill -f WidgetForgeWidget.appex`; macOS relaunches it with the current build.
-        """
+    /// What's wrong with the running widget extension, if anything.
+    ///
+    /// - Parameters:
+    ///   - extensionExecutable: the installed extension binary.
+    ///   - runningSince: when the running extension process launched; nil when none runs.
+    ///   - grace: how long a freshly launched extension may go without answering a timeline.
+    /// - Returns: `.olderBuild` when the process predates the installed binary, `.notServing`
+    ///   when it runs the current build but hasn't answered a single timeline request since it
+    ///   launched (macOS can't hand it the widget's configuration, usually because of stale
+    ///   LaunchServices records), nil when it's fine, idle or not running.
+    public func extensionProblem(
+        extensionExecutable: URL?, runningSince: Date?, now: Date = Date(), grace: TimeInterval = 60
+    ) -> ExtensionProblem? {
+        guard let runningSince, let installed = BuildStamp.modificationDate(of: extensionExecutable) else { return nil }
+        let status = loadExtensionStatus()
+        // ISO-8601 drops sub-second precision; real rebuilds and launches are further apart.
+        let reportedByThisProcess = status.map { $0.reportedAt.timeIntervalSince(runningSince) > -2 } ?? false
+        if installed.timeIntervalSince(runningSince) > 2 {
+            return .olderBuild(running: reportedByThisProcess ? status?.executableModified : nil, installed: installed)
+        }
+        if reportedByThisProcess, let status {
+            return installed.timeIntervalSince(status.executableModified) > 2
+                ? .olderBuild(running: status.executableModified, installed: installed)
+                : nil
+        }
+        return now.timeIntervalSince(runningSince) > grace ? .notServing(since: runningSince) : nil
     }
 
     private var extensionStatusURL: URL { root.appendingPathComponent("extension-status.json") }
@@ -223,6 +234,53 @@ public struct ExtensionStatus: Codable, Hashable, Sendable {
     public init(executableModified: Date, reportedAt: Date = Date()) {
         self.executableModified = executableModified
         self.reportedAt = reportedAt
+    }
+}
+
+/// Why the desktop widgets may not show what the app shows.
+public enum ExtensionProblem: Hashable, Sendable {
+    /// The extension process launched before the installed binary was built and runs old code.
+    /// `running` is that old binary's date when the process reported it.
+    case olderBuild(running: Date?, installed: Date)
+    /// The extension runs the current build but has answered no timeline request since `since`.
+    case notServing(since: Date)
+
+    public var title: String {
+        switch self {
+        case .olderBuild: "Desktop widgets are running an older build"
+        case .notServing: "Desktop widgets aren't updating"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .olderBuild: "They may not match the preview until the widget extension restarts."
+        case .notServing: "macOS isn't asking the widget extension for content. Repairing re-registers WidgetForge."
+        }
+    }
+
+    /// The full explanation, for tooltips and AI clients.
+    public var message: String {
+        switch self {
+        case let .olderBuild(running, installed):
+            let newer = Self.time(installed)
+            let from = running.map { "from \(Self.time($0)); " } ?? ""
+            return """
+            The desktop widget extension is still running an older build (\(from)the installed one is from \(newer)), \
+            so desktop widgets may not match previews. Restart it from the WidgetForge app, or run \
+            `pkill -f WidgetForgeWidget.appex`; macOS relaunches it with the current build.
+            """
+        case let .notServing(since):
+            return """
+            The desktop widget extension has been running since \(Self.time(since)) but macOS hasn't received any widget \
+            content from it, so desktop widgets are blank or frozen. This usually means LaunchServices still has records \
+            of other WidgetForge copies (old builds, archives, release builds). Use Repair Widgets in the WidgetForge app.
+            """
+        }
+    }
+
+    private static func time(_ date: Date) -> String {
+        DateFormatter.localizedString(from: date, dateStyle: .none, timeStyle: .short)
     }
 }
 

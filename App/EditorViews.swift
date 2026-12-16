@@ -903,10 +903,11 @@ struct CommandApprovalBanner: View {
     }
 }
 
-/// Shown when the desktop widgets run an older build of the extension than the app.
+/// Shown when the desktop widgets run an older build of the extension than the app, or when
+/// the extension isn't serving them at all.
 struct StaleExtensionBanner: View {
     @Environment(AppModel.self) private var model
-    let message: String
+    let problem: ExtensionProblem
 
     var body: some View {
         HStack(spacing: 10) {
@@ -914,20 +915,31 @@ struct StaleExtensionBanner: View {
             // No fixedSize here: while the split view measures itself, a vertically fixed
             // paragraph wraps at a tiny width and blows the whole window's content up.
             VStack(alignment: .leading, spacing: 1) {
-                Text("Desktop widgets are running an older build").font(.callout.weight(.semibold))
-                Text("They may not match the preview until the widget extension restarts.")
+                Text(problem.title).font(.callout.weight(.semibold))
+                Text(problem.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help(message)
-            Button("Restart Widgets") { model.restartWidgetExtension() }
-                .controlSize(.small)
+            .help(problem.message)
+            if model.isRepairingWidgets {
+                ProgressView().controlSize(.small)
+            } else {
+                Button(buttonTitle) { model.fixWidgetExtension() }
+                    .controlSize(.small)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private var buttonTitle: String {
+        switch problem {
+        case .olderBuild: "Restart Widgets"
+        case .notServing: "Repair Widgets"
+        }
     }
 }
