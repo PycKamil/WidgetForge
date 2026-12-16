@@ -632,6 +632,42 @@ private let engine = TemplateEngine(context: sampleContext, locale: Locale(ident
         #expect(LayoutCheck.overflows(in: spec, context: .empty).isEmpty)
     }
 
+    @MainActor @Test func ignoresFixedSizeIllustrationsBuiltFromStacks() {
+        // A full-bleed scene: a fixed-size zstack of only shapes and paths, behind content.
+        let nodes = [
+            Node(id: "r", kind: .zstack, children: ["scene", "c"]),
+            Node(id: "scene", kind: .zstack, children: ["sun", "hill"], width: 170, height: 170),
+            Node(id: "sun", kind: .shape, color: "yellow", shape: .circle, width: 40, height: 40),
+            Node(id: "hill", kind: .path, color: "orange", d: "M0 0h10v10H0z", width: 170, height: 170),
+            Node(id: "c", kind: .vstack, children: ["t"]),
+            Node(id: "t", kind: .text, text: "Hi"),
+        ]
+        let spec = WidgetSpec(name: "x", layouts: [Layout(family: .small, root: "r", nodes: nodes)])
+        #expect(LayoutCheck.overflows(in: spec, context: .empty).isEmpty)
+    }
+
+    @MainActor @Test func countsFixedSizeContentInZStacks() {
+        // A fixed-height chart wrapped in a zstack is content, not bleed: it must count.
+        let content = rows(5)
+        let nodes = [
+            Node(id: "r", kind: .vstack, children: content.map(\.id) + ["z"], spacing: 4),
+            Node(id: "z", kind: .zstack, children: ["c"]),
+            Node(id: "c", kind: .chart, series: "", fillWidth: true, height: 60),
+        ] + content
+        let problems = LayoutCheck.overflows(in: WidgetSpec(name: "x", layouts: [Layout(family: .small, root: "r", nodes: nodes)]), context: .empty)
+        #expect(problems.count == 1 && problems[0].contains("height"))
+    }
+
+    @MainActor @Test func measuresFlexibleChartsAtTheirMinimum() {
+        // A chart without a height takes what's left, so it doesn't push the content over.
+        let content = rows(4)
+        let nodes = [
+            Node(id: "r", kind: .vstack, children: content.map(\.id) + ["c"], spacing: 4),
+            Node(id: "c", kind: .chart, series: "", fillWidth: true, fillHeight: true),
+        ] + content
+        #expect(LayoutCheck.overflows(in: WidgetSpec(name: "x", layouts: [Layout(family: .small, root: "r", nodes: nodes)]), context: .empty).isEmpty)
+    }
+
     @MainActor @Test func flagsFixedHeightBoxesThatCantHoldTheirContent() {
         let content = rows(4, fontSize: 20)
         let nodes = [

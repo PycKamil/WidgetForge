@@ -58,6 +58,10 @@ struct ConnectView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+
+                StepCard(number: 4, title: "Keep your widgets updating") {
+                    KeepRunningCard()
+                }
             }
             .padding(.horizontal, 40)
             .padding(.vertical, 36)
@@ -82,6 +86,54 @@ struct ConnectView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// Explains the menu bar mode and offers launch at login.
+struct KeepRunningCard: View {
+    @Environment(LaunchAtLogin.self) private var launchAtLogin
+
+    var body: some View {
+        @Bindable var launchAtLogin = launchAtLogin
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Web data refreshes on its own. Widgets that run commands or update live need WidgetForge running, so closing this window leaves it in the menu bar instead of quitting.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Image(systemName: "power")
+                    .foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Launch at login")
+                    Text(statusText)
+                        .font(.caption)
+                        .foregroundStyle(launchAtLogin.errorMessage == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                if launchAtLogin.needsApproval {
+                    Button("Open Login Items…") { launchAtLogin.openLoginItemsSettings() }
+                }
+                Toggle("Launch at login", isOn: $launchAtLogin.isEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+            }
+            .padding(12)
+            .background(.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator.opacity(0.5)))
+        }
+        .onAppear { launchAtLogin.refresh() }
+        // The user can change it in System Settings while the app runs.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            launchAtLogin.refresh()
+        }
+    }
+
+    private var statusText: String {
+        if let error = launchAtLogin.errorMessage { return error }
+        if launchAtLogin.needsApproval { return "Allow WidgetForge in Login Items to finish turning this on." }
+        return launchAtLogin.isEnabled
+            ? "WidgetForge starts in the menu bar when you log in."
+            : "Off: after a restart, command and live widgets wait until you open WidgetForge."
     }
 }
 

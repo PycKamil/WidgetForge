@@ -11,13 +11,21 @@ import SwiftUI
 /// - The root content must fit the widget's content area (the size minus the outer padding).
 /// - A container with a fixed `height` must fit its content.
 ///
-/// Fixed-size children of a `zstack` are left out of the measurement: they are backgrounds and
-/// illustrations, often deliberately larger than the content area to bleed to the edges.
+/// Fixed-size decoration in a `zstack` (shapes, paths, images, or stacks of only those) is left
+/// out of the measurement: backgrounds and illustrations are often deliberately larger than the
+/// content area to bleed to the edges. Fixed-size content (charts, text…) still counts.
+///
+/// Charts without a fixed height stretch or shrink to the space left, so they're measured at
+/// `flexibleChartHeight` rather than their (large) ideal height.
 public enum LayoutCheck {
     /// Outer padding the widget adds on each side.
     static let padding: CGFloat = 16
     /// Measurement noise (fractional text heights) is not overflow.
     static let tolerance: CGFloat = 1
+    /// Height a chart without a fixed height counts for: the least that still reads as a chart.
+    static let flexibleChartHeight: Double = 24
+    /// Kinds that can be decoration behind a `zstack`'s content.
+    static let decorationKinds: Set<Node.Kind> = [.shape, .path, .image]
 
     @MainActor
     public static func overflows(in spec: WidgetSpec, context: DataContext) -> [String] {
@@ -62,18 +70,32 @@ public enum LayoutCheck {
         return problems
     }
 
-    /// The layout's nodes with fixed-size `zstack` children removed (decoration that may bleed).
+    /// The layout's nodes as measured: fixed-size decoration removed from `zstack`s (it may
+    /// bleed), and height-less charts given their minimum height (they flex at render time).
     static func measurementNodes(_ nodes: [Node]) -> [Node] {
         let byID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return nodes.map { node in
-            guard node.kind == .zstack else { return node }
             var out = node
-            out.children = node.children.filter { id in
-                guard let child = byID[id] else { return true }
-                return child.width == nil && child.height == nil
+            if node.kind == .chart, node.height == nil {
+                out.height = flexibleChartHeight
+            }
+            if node.kind == .zstack {
+                out.children = node.children.filter { id in
+                    guard let child = byID[id], child.width != nil || child.height != nil else { return true }
+                    return !isDecoration(id, byID: byID)
+                }
             }
             return out
         }
+    }
+
+    /// True when the subtree at `id` draws only shapes, paths and images: an illustration
+    /// (possibly built from stacks), not content that has to fit.
+    static func isDecoration(_ id: String, byID: [String: Node], depth: Int = 0) -> Bool {
+        guard depth < 32, let node = byID[id] else { return false }
+        if decorationKinds.contains(node.kind) { return true }
+        guard [.vstack, .hstack, .zstack].contains(node.kind), !node.children.isEmpty else { return false }
+        return node.children.allSatisfy { isDecoration($0, byID: byID, depth: depth + 1) }
     }
 
     /// Natural size of the subtree at `id` when given `width`, with height left to its content.

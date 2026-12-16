@@ -10,6 +10,8 @@ private let log = Logger(subsystem: "WidgetForge", category: "background")
 /// the Dock icon and leaves a menu bar item instead. Quitting really quits.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var observers: [NSObjectProtocol] = []
+    /// Quitting closes the windows too; that must not look like "moved to the menu bar".
+    private var isTerminating = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let center = NotificationCenter.default
@@ -17,9 +19,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { Self.updateActivationPolicy(closing: nil) }
             },
-            center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
+            center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
                 let window = note.object as? NSWindow
-                MainActor.assumeIsolated { Self.updateActivationPolicy(closing: window) }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let wentToMenuBar = Self.updateActivationPolicy(closing: window)
+                    if wentToMenuBar, !self.isTerminating { self.showMenuBarNoticeOnce() }
+                }
             },
         ]
         if Self.launchedAsLoginItem {
@@ -30,6 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Self.updateActivationPolicy(closing: nil)
             }
         }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        isTerminating = true
+        return .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -43,13 +54,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The Dock icon shows only while one of the app's own windows is open.
-    @MainActor
-    static func updateActivationPolicy(closing: NSWindow?) {
+    /// Returns true when the app just moved to the menu bar.
+    @MainActor @discardableResult
+    static func updateActivationPolicy(closing: NSWindow?) -> Bool {
         let hasWindow = NSApp.windows.contains { $0 !== closing && $0.isVisible && isAppWindow($0) }
         let policy: NSApplication.ActivationPolicy = hasWindow ? .regular : .accessory
-        guard NSApp.activationPolicy() != policy else { return }
+        guard NSApp.activationPolicy() != policy else { return false }
         NSApp.setActivationPolicy(policy)
         if policy == .regular { NSApp.activate(ignoringOtherApps: true) }
+        return policy == .accessory
+    }
+
+    private static let menuBarNoticeKey = "shownMenuBarNotice"
+
+    /// The first time the window closes, explain where the app went and offer launch at login.
+    @MainActor
+    private func showMenuBarNoticeOnce() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: Self.menuBarNoticeKey) else { return }
+        defaults.set(true, forKey: Self.menuBarNoticeKey)
+        // After the window has finished closing, so the alert isn't tied to it.
+        DispatchQueue.main.async {
+            let launchAtLogin = LaunchAtLogin.shared
+            launchAtLogin.refresh()
+            let alert = NSAlert()
+            alert.messageText = "WidgetForge is still running"
+            alert.informativeText = "It keeps running in the menu bar, so widgets that run commands or update live keep getting new data. Open it or quit it from the menu bar icon."
+            if launchAtLogin.isEnabled {
+                alert.addButton(withTitle: "OK")
+            } else {
+                alert.informativeText += "\n\nTurn on Launch at Login to keep your widgets updating after you restart your Mac."
+                alert.addButton(withTitle: "Launch at Login")
+                alert.addButton(withTitle: "Not Now")
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertFirstButtonReturn, !launchAtLogin.isEnabled {
+                launchAtLogin.isEnabled = true
+            }
+        }
     }
 
     /// Document and Settings windows, not the status item, menus or panels.
@@ -70,8 +112,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 @Observable
 final class LaunchAtLogin {
+    /// One instance, so the menu bar, Settings, Home and the first-close alert agree.
+    static let shared = LaunchAtLogin()
+
     private(set) var status: SMAppService.Status = SMAppService.mainApp.status
     private(set) var errorMessage: String?
+
+    private init() {}
 
     var isEnabled: Bool {
         get { status == .enabled || status == .requiresApproval }

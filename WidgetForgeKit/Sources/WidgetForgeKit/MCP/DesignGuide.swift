@@ -243,7 +243,10 @@ public enum DesignGuide {
     Fitting the layout: content taller than the widget doesn't fail, it gets squeezed (text shrinks, \
     the first rows compress), so the create/update/preview reports flag it as "Layout doesn't fit" \
     with the height needed. Budget the height: a line of text takes about 1.2× its font size, plus \
-    stack spacing between items. Fixed-size children of a zstack (backgrounds, illustrations) may \
-    be larger than the content area on purpose and aren't counted.
+    stack spacing between items. Fixed-size shapes, paths and images in a zstack, or stacks made \
+    only of them (backgrounds, illustrations), may be larger than the content area on purpose and \
+    aren't counted; fixed-size text, charts and other content in a zstack are. A chart without a \
+    `height` takes the space left over (counted as 24 pt), so prefer that to a fixed chart height \
+    that pushes the layout over.
     """
 }

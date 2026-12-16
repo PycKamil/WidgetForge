@@ -5,7 +5,7 @@ import WidgetForgeKit
 struct WidgetForgeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model: AppModel
-    @State private var launchAtLogin = LaunchAtLogin()
+    @State private var launchAtLogin = LaunchAtLogin.shared
 
     init() {
         // Before AppModel exists, so a second copy never starts the MCP server or schedulers.
@@ -33,6 +33,7 @@ struct WidgetForgeApp: App {
         WindowGroup(id: Self.mainWindowID) {
             ContentView()
                 .environment(model)
+                .environment(launchAtLogin)
                 .frame(minWidth: 900, minHeight: 600)
                 // Taps on a widget's `link` nodes come here: on macOS, WidgetKit opens the
                 // widget's app with the URL rather than the browser. Pass every link on —
