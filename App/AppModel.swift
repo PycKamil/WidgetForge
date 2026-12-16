@@ -136,8 +136,9 @@ final class AppModel {
         }
     }
 
-    /// WidgetKit's reload is budget-limited; the tool-service connection
-    /// (what NotificationCenter uses) asks chronod directly.
+    /// WidgetKit's reload is enough here: chronod runs the first request while the app is in
+    /// the foreground right away. A direct `ChronoReloader` call on top of it was tested and
+    /// throttled by the same filter, so only the live scheduler uses that.
     private func reloadWidgets(kindOnly: Bool = false) {
         if kindOnly {
             WidgetCenter.shared.reloadTimelines(ofKind: Self.widgetKind)
@@ -145,7 +146,6 @@ final class AppModel {
         } else {
             WidgetCenter.shared.reloadAllTimelines()
         }
-        // ChronoReloader.reload()  // BISECT: temporarily disabled
     }
 
     /// The extension's widget kinds: every widget, and live widgets (`liveSeconds`) only.
