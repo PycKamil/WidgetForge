@@ -133,20 +133,25 @@ struct SpecProvider: AppIntentTimelineProvider {
     func snapshot(for configuration: SelectWidgetIntent, in context: Context) async -> SpecEntry {
         // The gallery's preview stands for every widget the user can pick, so keep it generic.
         if context.isPreview { return .gallery }
-        return await entry(for: configuration, fetch: true)
+        return await Self.entry(widgetID: configuration.widget?.id, fetch: true)
     }
 
     func timeline(for configuration: SelectWidgetIntent, in context: Context) async -> Timeline<SpecEntry> {
-        let entry = await entry(for: configuration, fetch: true, refreshMinutes: configuration.refresh.minutes)
+        let entry = await Self.entry(widgetID: configuration.widget?.id, fetch: true, refreshMinutes: configuration.refresh.minutes)
+        log.debug("timeline for \(entry.document?.spec.name ?? "-", privacy: .public)")
         let minutes = configuration.refresh.minutes ?? entry.document?.spec.effectiveRefreshMinutes ?? 60
         return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(TimeInterval(minutes * 60))))
     }
 
-    private func entry(for configuration: SelectWidgetIntent, fetch: Bool, refreshMinutes: Int? = nil) async -> SpecEntry {
+    /// The entry for the widget with `widgetID`, or for `fallback`'s pick when none is chosen yet.
+    static func entry(
+        widgetID: UUID?, fetch: Bool, refreshMinutes: Int? = nil,
+        fallback: (SpecStore) -> WidgetDocument? = { $0.list().first }
+    ) async -> SpecEntry {
         let store = SpecStore()
         // Lets the app notice when this process outlived a rebuild and runs old code.
         if let launched = BuildStamp.launched { store.saveExtensionStatus(ExtensionStatus(executableModified: launched)) }
-        let doc = configuration.widget.flatMap { store.load($0.id) } ?? store.list().first
+        let doc = widgetID.flatMap { store.load($0) } ?? fallback(store)
         guard let doc else { return SpecEntry(date: .now, document: nil, context: .empty) }
 
         // Command sources only run in the app; it leaves their latest output for us.
@@ -187,8 +192,50 @@ struct SpecProvider: AppIntentTimelineProvider {
         return SpecEntry(date: .now, document: shown, context: rendered.context)
     }
 
-    private func hasImages(_ spec: WidgetSpec) -> Bool {
+    private static func hasImages(_ spec: WidgetSpec) -> Bool {
         !spec.imageURLTemplates.isEmpty
+    }
+}
+
+// MARK: - Live widgets
+
+/// Configuration for the live widget kind: only widgets with `liveSeconds` are offered.
+struct SelectLiveWidgetIntent: WidgetConfigurationIntent {
+    static let title: LocalizedStringResource = "Choose Live Widget"
+    static let description = IntentDescription("Pick a WidgetForge widget that updates every few seconds while the app is open.")
+
+    @Parameter(title: "Widget", optionsProvider: LiveWidgetOptions())
+    var widget: WidgetSpecEntity?
+}
+
+struct LiveWidgetOptions: DynamicOptionsProvider {
+    func results() async throws -> [WidgetSpecEntity] {
+        SpecStore().list().filter { $0.spec.effectiveLiveSeconds != nil }.map(WidgetSpecEntity.init)
+    }
+}
+
+/// Reloaded every second or so by the app (`ChronoReloader`) for its live widgets only, so the
+/// regular widgets on the desktop don't redraw with them. Without the app it falls back to the
+/// spec's refresh interval and shows the last command output.
+struct LiveSpecProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> SpecEntry { .gallery }
+
+    func snapshot(for configuration: SelectLiveWidgetIntent, in context: Context) async -> SpecEntry {
+        if context.isPreview { return .gallery }
+        return await entry(configuration)
+    }
+
+    func timeline(for configuration: SelectLiveWidgetIntent, in context: Context) async -> Timeline<SpecEntry> {
+        let entry = await entry(configuration)
+        log.debug("timeline for \(entry.document?.spec.name ?? "-", privacy: .public) (live)")
+        let minutes = entry.document?.spec.effectiveRefreshMinutes ?? 60
+        return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(TimeInterval(minutes * 60))))
+    }
+
+    private func entry(_ configuration: SelectLiveWidgetIntent) async -> SpecEntry {
+        await SpecProvider.entry(widgetID: configuration.widget?.id, fetch: true) { store in
+            store.list().first { $0.spec.effectiveLiveSeconds != nil }
+        }
     }
 }
 
@@ -371,6 +418,19 @@ struct WidgetForgeWidget: Widget {
     }
 }
 
+struct WidgetForgeLiveWidget: Widget {
+    static let kind = "WidgetForgeLiveWidget"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: Self.kind, intent: SelectLiveWidgetIntent.self, provider: LiveSpecProvider()) { entry in
+            SpecWidgetView(entry: entry)
+        }
+        .configurationDisplayName("WidgetForge Live")
+        .description("A WidgetForge widget that updates every few seconds while the app is open, such as free RAM.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+    }
+}
+
 @main
 struct WidgetForgeBundle: WidgetBundle {
     init() {
@@ -380,5 +440,6 @@ struct WidgetForgeBundle: WidgetBundle {
 
     var body: some Widget {
         WidgetForgeWidget()
+        WidgetForgeLiveWidget()
     }
 }

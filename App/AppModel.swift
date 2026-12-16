@@ -18,6 +18,7 @@ final class AppModel {
     private var lastCommandRun: [UUID: Date] = [:]
     private var runningCommands: Set<UUID> = []
     private var scheduler: Task<Void, Never>?
+    private var liveScheduler: Task<Void, Never>?
     var documents: [WidgetDocument] = []
     var selection: UUID? {
         didSet {
@@ -68,6 +69,7 @@ final class AppModel {
         reload()
         restartServer()
         startCommandScheduler()
+        startLiveScheduler()
         startExtensionMonitor()
     }
 
@@ -131,12 +133,17 @@ final class AppModel {
     /// (what NotificationCenter uses) asks chronod directly.
     private func reloadWidgets(kindOnly: Bool = false) {
         if kindOnly {
-            WidgetCenter.shared.reloadTimelines(ofKind: "WidgetForgeWidget")
+            WidgetCenter.shared.reloadTimelines(ofKind: Self.widgetKind)
+            WidgetCenter.shared.reloadTimelines(ofKind: Self.liveWidgetKind)
         } else {
             WidgetCenter.shared.reloadAllTimelines()
         }
         // ChronoReloader.reload()  // BISECT: temporarily disabled
     }
+
+    /// The extension's widget kinds: every widget, and live widgets (`liveSeconds`) only.
+    static let widgetKind = "WidgetForgeWidget"
+    static let liveWidgetKind = "WidgetForgeLiveWidget"
 
     // MARK: Widget extension
 
@@ -291,6 +298,20 @@ final class AppModel {
         }
     }
 
+    /// Re-runs live widgets' commands (`liveSeconds`) every second or so while the app is open.
+    /// `refreshCommands` throttles each widget to its own interval.
+    private func startLiveScheduler() {
+        liveScheduler = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                for doc in self.documents where doc.spec.effectiveLiveSeconds != nil {
+                    Task { await self.refreshCommands(for: doc) }
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
     /// Runs a widget's approved commands and hands the output to the widget extension.
     func refreshCommands(for doc: WidgetDocument, force: Bool = false) async {
         let sources = doc.spec.dataSources.filter { $0.isCommand && approvals.isApproved($0.command) }
@@ -298,15 +319,19 @@ final class AppModel {
             log.debug("skip \(doc.spec.name, privacy: .public): \(sources.isEmpty ? "no approved command sources" : "already running", privacy: .public)")
             return
         }
-        if !force, let last = lastCommandRun[doc.id],
-           Date().timeIntervalSince(last) < Double(doc.spec.effectiveRefreshMinutes * 60) {
+        let interval = doc.spec.effectiveLiveSeconds.map(Double.init) ?? Double(doc.spec.effectiveRefreshMinutes * 60)
+        // A little slack so a 1 s widget doesn't skip a beat to scheduler jitter.
+        if !force, let last = lastCommandRun[doc.id], Date().timeIntervalSince(last) < interval - 0.1 {
+            if doc.spec.effectiveLiveSeconds != nil { return }
             log.debug("skip \(doc.spec.name, privacy: .public): throttled, \(Int(Date().timeIntervalSince(last)), privacy: .public) s since last run")
             return
         }
         runningCommands.insert(doc.id)
         defer { runningCommands.remove(doc.id) }
         lastCommandRun[doc.id] = Date()
-        log.info("running \(sources.count, privacy: .public) command(s) for \(doc.spec.name, privacy: .public)")
+        if doc.spec.effectiveLiveSeconds == nil {
+            log.info("running \(sources.count, privacy: .public) command(s) for \(doc.spec.name, privacy: .public)")
+        }
 
         var subset = doc.spec
         subset.dataSources = sources
@@ -328,8 +353,15 @@ final class AppModel {
         var values = store.loadCommandResults(doc.id)?.values ?? [:]
         values.merge(fresh) { _, new in new }
         store.saveCommandResults(values.filter { ids.contains($0.key) }, for: doc.id)
-        log.info("saved \(fresh.keys.sorted().joined(separator: ", "), privacy: .public) for \(doc.spec.name, privacy: .public); reloading timelines")
-        reloadWidgets(kindOnly: true)
+        if doc.spec.effectiveLiveSeconds != nil {
+            // WidgetKit's budget would throttle a reload every second, so ask chronod directly,
+            // and only for the live kind so the other widgets on the desktop don't redraw too.
+            log.debug("live update for \(doc.spec.name, privacy: .public)")
+            ChronoReloader.reload(kind: Self.liveWidgetKind)
+        } else {
+            log.info("saved \(fresh.keys.sorted().joined(separator: ", "), privacy: .public) for \(doc.spec.name, privacy: .public); reloading timelines")
+            reloadWidgets(kindOnly: true)
+        }
     }
 }
 

@@ -164,6 +164,12 @@ public enum DesignGuide {
     waiting for approval, which is not a spec error. Commands only refresh while the app is open. \
     `sample_data_source` also accepts `command` once it is approved.
 
+    For live system stats (free RAM, CPU load, network speed) set `liveSeconds` (1–60): while the \
+    app is open it re-runs the command sources that often and pushes each result to the desktop \
+    widget right away. Keep live commands fast (well under a second) and cheap, such as `vm_stat` \
+    or `sysctl`. macOS may still redraw the widget less often than asked. When the app is closed \
+    the widget keeps its last value.
+
     A data source can also be a `script` (no `url`, no `command`): JavaScript defining \
     `function load({ now })` that returns JSON. The script gets `fetch(url)` (synchronous \
     HTTPS GET, body as text or undefined), `store.get(key)` / `store.set(key, value)` \

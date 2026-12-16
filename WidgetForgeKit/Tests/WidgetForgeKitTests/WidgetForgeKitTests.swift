@@ -55,6 +55,19 @@ private let engine = TemplateEngine(context: sampleContext, locale: Locale(ident
 }
 
 @Suite struct SpecTests {
+    @Test func liveSecondsNeedsCommandSourcesAndIsClamped() throws {
+        func spec(_ json: String) throws -> WidgetSpec { try JSONDecoder().decode(WidgetSpec.self, from: Data(json.utf8)) }
+        let cmd = #""dataSources":[{"id":"mem","command":"vm_stat"}]"#
+        #expect(try spec(#"{"name":"A",\#(cmd)}"#).effectiveLiveSeconds == nil)
+        #expect(try spec(#"{"name":"A","liveSeconds":1,\#(cmd)}"#).effectiveLiveSeconds == 1)
+        #expect(try spec(#"{"name":"A","liveSeconds":600,\#(cmd)}"#).effectiveLiveSeconds == 60)
+        #expect(try spec(#"{"name":"A","liveSeconds":1,"dataSources":[{"id":"x","url":"https://example.com"}]}"#).effectiveLiveSeconds == nil)
+        // Round-trips, and stays out of the JSON when off.
+        let live = try spec(#"{"name":"A","liveSeconds":5,\#(cmd)}"#)
+        #expect(try spec(String(decoding: JSONEncoder().encode(live), as: UTF8.self)).liveSeconds == 5)
+        #expect(!String(decoding: try JSONEncoder().encode(spec(#"{"name":"A"}"#)), as: UTF8.self).contains("liveSeconds"))
+    }
+
     @Test func decodesFixtureAndFallsBackAcrossSizes() throws {
         let url = Bundle.module.url(forResource: "bitcoin", withExtension: "json", subdirectory: "Fixtures")!
         let spec = try JSONDecoder().decode(WidgetSpec.self, from: Data(contentsOf: url))

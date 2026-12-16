@@ -36,6 +36,9 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
     public var name: String
     public var summary: String
     public var refreshMinutes: Int
+    /// Seconds between runs of the widget's command sources while the app is open (1–60).
+    /// 0 means off: commands follow `refreshMinutes` like everything else. See `effectiveLiveSeconds`.
+    public var liveSeconds: Int
     public var background: Background
     public var dataSources: [DataSource]
     public var layouts: [Layout]
@@ -51,6 +54,7 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
         name: String,
         summary: String = "",
         refreshMinutes: Int = 30,
+        liveSeconds: Int = 0,
         background: Background = .init(),
         dataSources: [DataSource] = [],
         layouts: [Layout],
@@ -61,6 +65,7 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
         self.name = name
         self.summary = summary
         self.refreshMinutes = refreshMinutes
+        self.liveSeconds = liveSeconds
         self.background = background
         self.dataSources = dataSources
         self.layouts = layouts
@@ -77,7 +82,7 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, summary, refreshMinutes, background, dataSources, layouts, script, families, state
+        case name, summary, refreshMinutes, liveSeconds, background, dataSources, layouts, script, families, state
     }
 
     // Omit the script fields when unused, keeping JSON-only specs terse.
@@ -86,6 +91,7 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
         try c.encode(name, forKey: .name)
         try c.encode(summary, forKey: .summary)
         try c.encode(refreshMinutes, forKey: .refreshMinutes)
+        if liveSeconds > 0 { try c.encode(liveSeconds, forKey: .liveSeconds) }
         try c.encode(background, forKey: .background)
         try c.encode(dataSources, forKey: .dataSources)
         try c.encode(layouts, forKey: .layouts)
@@ -99,6 +105,7 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
         name = try c.decode(String.self, forKey: .name)
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         refreshMinutes = try c.decodeIfPresent(Int.self, forKey: .refreshMinutes) ?? 30
+        liveSeconds = try c.decodeIfPresent(Int.self, forKey: .liveSeconds) ?? 0
         background = try c.decodeIfPresent(Background.self, forKey: .background) ?? .init()
         dataSources = try c.decodeIfPresent([DataSource].self, forKey: .dataSources) ?? []
         layouts = try c.decodeIfPresent([Layout].self, forKey: .layouts) ?? []
@@ -127,6 +134,13 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
 
     /// Clamp the refresh interval to something WidgetKit's budget can sustain.
     public var effectiveRefreshMinutes: Int { min(max(refreshMinutes, 15), 24 * 60) }
+
+    /// Live interval in seconds, clamped to 1–60, or nil when the widget isn't live or has no
+    /// command sources (only the app runs commands, so only command data can go live).
+    public var effectiveLiveSeconds: Int? {
+        guard liveSeconds > 0, dataSources.contains(where: \.isCommand) else { return nil }
+        return min(max(liveSeconds, 1), 60)
+    }
 }
 
 public struct Background: Codable, Hashable, Sendable {

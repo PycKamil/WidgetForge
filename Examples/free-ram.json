@@ -1,0 +1,22 @@
+{
+  "name": "Free RAM",
+  "summary": "Memory available on this Mac, updated every second while WidgetForge is open. Counts memory the way Activity Monitor does: used is app memory, wired and compressed.",
+  "refreshMinutes": 15,
+  "liveSeconds": 1,
+  "background": {
+    "style": "system",
+    "colors": []
+  },
+  "families": [
+    "small",
+    "medium"
+  ],
+  "layouts": [],
+  "dataSources": [
+    {
+      "id": "mem",
+      "command": "sysctl -n hw.memsize && vm_stat"
+    }
+  ],
+  "script": "// Parses `sysctl -n hw.memsize` (first line) and `vm_stat` into bytes.\nfunction parseMemory(raw) {\n  if (typeof raw !== \"string\") return null;\n  const total = Number(raw.trim().split(\"\\n\")[0]);\n  const pageSize = Number((/page size of (\\d+) bytes/.exec(raw) || [])[1] || 16384);\n  const pages = (label) => Number((new RegExp(label + \":\\\\s+(\\\\d+)\").exec(raw) || [])[1] || 0);\n  const app = pages(\"Anonymous pages\") - pages(\"Pages purgeable\");\n  const wired = pages(\"Pages wired down\");\n  const compressed = pages(\"Pages occupied by compressor\");\n  if (!total || !(app + wired + compressed)) return null;\n  const used = Math.min(total, (app + wired + compressed) * pageSize);\n  return { total, used, free: total - used, app: app * pageSize, wired: wired * pageSize, compressed: compressed * pageSize };\n}\n\nconst GB = 1024 ** 3;\nconst gb = (bytes, digits = 1) => (bytes / GB).toFixed(digits);\n// Green with plenty free, orange under 20%, red under 10%.\nconst tint = (share) => (share < 0.1 ? \"red\" : share < 0.2 ? \"orange\" : \"green\");\n\nconst Row = ({ label, bytes, color }) => (\n  <hstack spacing={6}>\n    <shape shape=\"circle\" color={color} width={7} height={7} />\n    <text font=\"caption\" color=\"secondary\" lineLimit={1}>{label}</text>\n    <spacer />\n    <text font=\"caption\" design=\"monospaced\" lineLimit={1}>{gb(bytes)} GB</text>\n  </hstack>\n);\n\nfunction render({ data, family }) {\n  const m = parseMemory(data.mem);\n  const header = (\n    <hstack spacing={6}>\n      <symbol symbol=\"memorychip\" font=\"subheadline\" color=\"secondary\" />\n      <text font=\"subheadline\" weight=\"semibold\" color=\"secondary\" lineLimit={1}>Free RAM</text>\n    </hstack>\n  );\n  if (!m) {\n    return (\n      <vstack spacing={8} fillWidth fillHeight alignment=\"leading\">\n        {header}\n        <spacer />\n        <text font=\"caption\" color=\"secondary\" lineLimit={3}>Waiting for memory data. Approve the command in WidgetForge.</text>\n      </vstack>\n    );\n  }\n  const share = m.free / m.total;\n  const big = (\n    <vstack spacing={2} alignment=\"leading\">\n      <hstack spacing={3}>\n        <text fontSize={36} weight=\"bold\" design=\"rounded\" color={tint(share)} lineLimit={1} minScale={0.6}>{gb(m.free)}</text>\n        <text font=\"headline\" color=\"secondary\" lineLimit={1}>GB</text>\n      </hstack>\n      <text font=\"caption\" color=\"secondary\" lineLimit={1}>of {gb(m.total, 0)} GB · {Math.round(share * 100)}% free</text>\n    </vstack>\n  );\n  const bar = <progress value={m.used} maxValue={m.total} color={tint(share)} />;\n  if (family === \"small\") {\n    return (\n      <vstack spacing={8} fillWidth fillHeight alignment=\"leading\">\n        {header}\n        <spacer />\n        {big}\n        {bar}\n      </vstack>\n    );\n  }\n  return (\n    <hstack spacing={18} fillWidth fillHeight>\n      <vstack spacing={8} fillWidth fillHeight alignment=\"leading\">\n        {header}\n        <spacer />\n        {big}\n        {bar}\n      </vstack>\n      <vstack spacing={7} fillWidth>\n        <Row label=\"App\" bytes={m.app} color=\"blue\" />\n        <Row label=\"Wired\" bytes={m.wired} color=\"gray\" />\n        <Row label=\"Compressed\" bytes={m.compressed} color=\"purple\" />\n        <Row label=\"Free\" bytes={m.free} color={tint(share)} />\n      </vstack>\n    </hstack>\n  );\n}\n"
+}

@@ -641,8 +641,23 @@ struct VersionRow: View {
 
 /// What the widget is made of: sizes, refresh, data sources and any data problems.
 struct DetailsPane: View {
+    @Environment(AppModel.self) private var model
     let document: WidgetDocument
     let rendered: ScriptEngine.Output?
+
+    /// Choices for `liveSeconds`; 0 is off.
+    private static let liveChoices = [0, 1, 2, 5, 10, 30, 60]
+
+    private var isLive: Bool { document.spec.effectiveLiveSeconds != nil }
+    private var widgetTypeName: String { isLive ? "WidgetForge Live" : "WidgetForge" }
+
+    /// Saves `seconds` as the widget's live interval, as a new version.
+    private func setLive(_ seconds: Int) {
+        guard seconds != document.spec.liveSeconds else { return }
+        var doc = document
+        doc.spec.liveSeconds = seconds
+        model.saveEdited(doc, note: seconds == 0 ? "Turned off live updates" : "Live updates every \(seconds) s")
+    }
 
     var body: some View {
         Form {
@@ -655,7 +670,22 @@ struct DetailsPane: View {
                 LabeledContent("Sizes") {
                     Text(document.spec.supportedFamilies.map(\.shortName).joined(separator: ", ").nonEmpty ?? "None")
                 }
-                LabeledContent("Refreshes", value: Self.interval(document.spec.effectiveRefreshMinutes))
+                if document.spec.dataSources.contains(where: \.isCommand) {
+                    Picker(selection: Binding(get: { document.spec.liveSeconds }, set: setLive)) {
+                        ForEach(Self.liveChoices, id: \.self) { seconds in
+                            Text(seconds == 0 ? "Off" : "Every \(seconds == 1 ? "second" : "\(seconds) seconds")").tag(seconds)
+                        }
+                        if !Self.liveChoices.contains(document.spec.liveSeconds) {
+                            Text("Every \(document.spec.liveSeconds) seconds").tag(document.spec.liveSeconds)
+                        }
+                    } label: {
+                        Text("Live updates")
+                        Text("Re-runs the commands while WidgetForge is open. Place it as “WidgetForge Live” on the desktop.")
+                    }
+                }
+                LabeledContent("Refreshes", value: isLive
+                    ? "Every \(document.spec.effectiveLiveSeconds!) s while the app is open, otherwise \(Self.interval(document.spec.effectiveRefreshMinutes).lowercased())"
+                    : Self.interval(document.spec.effectiveRefreshMinutes))
                 LabeledContent("Created", value: document.createdAt.formatted(date: .abbreviated, time: .shortened))
                 LabeledContent("Updated", value: document.updatedAt.formatted(date: .abbreviated, time: .shortened))
                 if let fetched = rendered?.context.fetchedAt {
@@ -710,7 +740,7 @@ struct DetailsPane: View {
             }
 
             Section("On Your Desktop") {
-                Text("Right-click the desktop → Edit Widgets → WidgetForge. Then right-click the widget → Edit “WidgetForge” to choose \(document.spec.name).")
+                Text("Right-click the desktop → Edit Widgets → \(widgetTypeName). Then right-click the widget → Edit “\(widgetTypeName)” to choose \(document.spec.name).")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

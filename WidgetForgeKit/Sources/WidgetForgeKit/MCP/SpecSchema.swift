@@ -91,6 +91,7 @@ public enum SpecSchema {
         "name": {"type": "string", "description": "Short widget name shown in the widget picker (max ~24 chars)."},
         "summary": {"type": "string", "description": "One sentence describing what the widget shows."},
         "refreshMinutes": {"type": "integer", "description": "How often to refetch data. 15 minimum; use 60+ for slow-changing data."},
+        "liveSeconds": {"type": "integer", "description": "Optional, 1–60. Re-runs the command sources this often while the WidgetForge app is open and pushes each result to the desktop widget. For live system stats (RAM, CPU). Omit otherwise."},
         "script": {"type": "string", "description": "Optional JavaScript with JSX defining render({ data, family, size, now }). It returns elements named after node kinds, with the same props, and replaces the layouts for `families`. Use it when the widget needs logic: computed values, conditions, loops, lists, reusable components."},
         "state": {"type": "object", "description": "Initial values of the widget's state, which button actions change. Read it with {{state.<key>}} or data.state in a script. Keys: letters/digits/underscore.", "additionalProperties": true},
         "families": {"type": "array", "items": {"type": "string", "enum": \(enumList(WidgetFamilyKind.self))}, "description": "Sizes the script renders. Default: small and medium."},
