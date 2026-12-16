@@ -3,7 +3,9 @@ import WidgetForgeKit
 
 @main
 struct WidgetForgeApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model: AppModel
+    @State private var launchAtLogin = LaunchAtLogin()
 
     init() {
         // Before AppModel exists, so a second copy never starts the MCP server or schedulers.
@@ -28,7 +30,7 @@ struct WidgetForgeApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: Self.mainWindowID) {
             ContentView()
                 .environment(model)
                 .frame(minWidth: 900, minHeight: 600)
@@ -52,7 +54,50 @@ struct WidgetForgeApp: App {
         Settings {
             SettingsView()
                 .environment(model)
+                .environment(launchAtLogin)
         }
+
+        // Stays after the window closes, so command and live widgets keep updating.
+        MenuBarExtra("WidgetForge", systemImage: "square.grid.2x2") {
+            StatusMenu()
+                .environment(model)
+                .environment(launchAtLogin)
+        }
+    }
+
+    static let mainWindowID = "main"
+}
+
+/// The menu bar item's menu.
+struct StatusMenu: View {
+    @Environment(AppModel.self) private var model
+    @Environment(LaunchAtLogin.self) private var launchAtLogin
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        @Bindable var launchAtLogin = launchAtLogin
+        Button("Open WidgetForge") {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+            if let window = NSApp.windows.first(where: { AppDelegate.isAppWindow($0) && $0.identifier?.rawValue.hasPrefix(WidgetForgeApp.mainWindowID) == true }) {
+                window.makeKeyAndOrderFront(nil)
+            } else {
+                openWindow(id: WidgetForgeApp.mainWindowID)
+            }
+        }
+        Button("Refresh All Widgets") {
+            model.refreshAllWidgets()
+        }
+        .disabled(model.documents.isEmpty)
+        Divider()
+        Text(model.mcpEnabled ? "MCP server: \(model.mcpState.menuLabel)" : "MCP server: off")
+        Toggle("Launch at Login", isOn: $launchAtLogin.isEnabled)
+            .onAppear { launchAtLogin.refresh() }
+        Divider()
+        Button("Quit WidgetForge") {
+            NSApp.terminate(nil)
+        }
+        .keyboardShortcut("q")
     }
 }
 
@@ -170,10 +215,32 @@ struct SettingsView: View {
 
 struct GeneralSettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(LaunchAtLogin.self) private var launchAtLogin
 
     var body: some View {
         @Bindable var model = model
+        @Bindable var launchAtLogin = launchAtLogin
         Form {
+            Section {
+                Toggle("Launch at login", isOn: $launchAtLogin.isEnabled)
+                if launchAtLogin.needsApproval {
+                    LabeledContent("Allow WidgetForge in Login Items to finish turning this on.") {
+                        Button("Open Login Items…") { launchAtLogin.openLoginItemsSettings() }
+                    }
+                }
+                if let error = launchAtLogin.errorMessage {
+                    Text(error)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } header: {
+                Text("Background")
+            } footer: {
+                Text("Closing the window keeps WidgetForge running in the menu bar. Widgets with command data sources or live updates, and the MCP server, need it running; web data keeps refreshing either way.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .onAppear { launchAtLogin.refresh() }
             Section {
                 Toggle("Enable MCP server", isOn: $model.mcpEnabled)
                 LabeledContent("Port") {
@@ -186,7 +253,7 @@ struct GeneralSettingsView: View {
             } header: {
                 Text("AI Connection")
             } footer: {
-                Text("AI clients connect to \(model.mcpEndpoint) to create and edit widgets. The server only listens on this Mac (127.0.0.1), and only while WidgetForge is open. Widgets keep working on the desktop when it's closed.")
+                Text("AI clients connect to \(model.mcpEndpoint) to create and edit widgets. The server only listens on this Mac (127.0.0.1), and only while WidgetForge is running.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

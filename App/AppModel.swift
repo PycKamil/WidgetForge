@@ -268,6 +268,16 @@ final class AppModel {
         await refreshCommands(for: doc, force: true)
     }
 
+    /// Fetches fresh data for every widget: commands run now, and each widget's next
+    /// timeline skips its cache (that's where web and script sources are fetched).
+    func refreshAllWidgets() {
+        for doc in documents {
+            store.requestRefresh(doc.id)
+            Task { await refreshCommands(for: doc, force: true) }
+        }
+        reloadWidgets()
+    }
+
     /// Re-runs each widget's commands once its refresh interval has passed, while the app is open.
     private func startCommandScheduler() {
         scheduler = Task { [weak self] in
@@ -320,5 +330,16 @@ final class AppModel {
         store.saveCommandResults(values.filter { ids.contains($0.key) }, for: doc.id)
         log.info("saved \(fresh.keys.sorted().joined(separator: ", "), privacy: .public) for \(doc.spec.name, privacy: .public); reloading timelines")
         reloadWidgets(kindOnly: true)
+    }
+}
+
+extension MCPHTTPServer.State {
+    /// Short status for the menu bar item.
+    var menuLabel: String {
+        switch self {
+        case .stopped: "stopped"
+        case .listening(let port): "listening on \(port)"
+        case .failed: "failed"
+        }
     }
 }
