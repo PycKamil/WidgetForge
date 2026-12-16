@@ -18,6 +18,12 @@ AI client ── MCP (create_widget, update_widget, preview_widget…) ──▶
                          Widget extension: pick a spec (AppIntent) → fetch data → SwiftUI renderer
 ```
 
+## Install
+
+Download `WidgetForge-0.1.0.zip` from the [latest release](https://github.com/PycKamil/WidgetForge/releases/latest), unzip it, and move `WidgetForge.app` to Applications. It's signed with Developer ID and notarized by Apple, so it opens without Gatekeeper warnings. Requires macOS 14 or later.
+
+Open the app once, then connect your AI client ([Connecting an AI](#connecting-an-ai)) and add the widget from the desktop: right-click → Edit Widgets → WidgetForge.
+
 ## Layout
 
 | Path | What |
@@ -177,7 +183,7 @@ Widgets have to be code-signed, but you don't need a paid developer account to b
 
 Then run the app, connect your AI client (see above), ask it for a widget, and add the widget from the desktop: right-click → Edit Widgets → WidgetForge.
 
-Prebuilt, double-clickable releases would need a paid Apple Developer Program membership for Developer ID signing and notarization. Until then, WidgetForge is build-from-source.
+You only need to build from source to change WidgetForge. To just use it, download the signed and notarized app from [Releases](#install).
 
 ## License
 
