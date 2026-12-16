@@ -1,0 +1,19 @@
+{
+  "name": "New Year Countdown",
+  "summary": "Live countdown to next New Year's Day with a progress bar through the year. Rolls over by itself; no data sources.",
+  "refreshMinutes": 1440,
+  "background": {
+    "style": "linear",
+    "colors": [
+      "#312E81",
+      "#7C3AED"
+    ]
+  },
+  "dataSources": [],
+  "families": [
+    "small",
+    "medium"
+  ],
+  "layouts": [],
+  "script": "function render({ family, now }) {\n  const year = new Date(now).getFullYear() + 1;\n  const start = Date.UTC(year - 1, 0, 1) / 1000;\n  const end = Date.UTC(year, 0, 1) / 1000;\n  const target = new Date(end * 1000).toISOString();\n  if (family === \"small\") {\n    return (\n      <vstack spacing={2} fillWidth fillHeight>\n        <symbol symbol=\"sparkles\" font=\"title2\" color=\"#FDE68A\" />\n        <spacer />\n        <text font=\"caption\" weight=\"medium\" color=\"#C4B5FD\">{`${year} in`}</text>\n        <date text={target} dateStyle=\"relative\" fontSize={20} weight=\"bold\" design=\"rounded\" color=\"white\" lineLimit={2} />\n      </vstack>\n    );\n  }\n  return (\n    <vstack spacing={6} fillWidth fillHeight>\n      <hstack spacing={6}>\n        <symbol symbol=\"sparkles\" font=\"headline\" color=\"#FDE68A\" />\n        <text font=\"headline\" color=\"white\">{`Countdown to ${year}`}</text>\n      </hstack>\n      <spacer />\n      <date text={target} dateStyle=\"relative\" fontSize={30} weight=\"bold\" design=\"rounded\" color=\"white\" lineLimit={1} minScale={0.6} />\n      <progress value={now / 1000} minValue={start} maxValue={end} color=\"#FDE68A\" />\n      <text font=\"caption2\" color=\"#C4B5FD\">{\"Today is {{now|date:long}}\"}</text>\n    </vstack>\n  );\n}\n"
+}

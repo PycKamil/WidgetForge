@@ -1,0 +1,128 @@
+{
+  "name": "Air & Weather · Warsaw",
+  "summary": "Warsaw air quality (European AQI) and today's temperature curve from Open-Meteo.",
+  "refreshMinutes": 30,
+  "background": {
+    "style": "system",
+    "colors": []
+  },
+  "dataSources": [
+    {
+      "id": "air",
+      "url": "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=52.23&longitude=21.01&current=european_aqi,pm2_5"
+    },
+    {
+      "id": "wx",
+      "url": "https://api.open-meteo.com/v1/forecast?latitude=52.23&longitude=21.01&current=temperature_2m&hourly=temperature_2m&forecast_days=1"
+    }
+  ],
+  "layouts": [
+    {
+      "family": "small",
+      "root": "root",
+      "nodes": [
+        {
+          "id": "root",
+          "kind": "vstack",
+          "children": [
+            "title",
+            "gauge",
+            "pm"
+          ],
+          "spacing": 6,
+          "alignment": "center",
+          "fillWidth": true,
+          "fillHeight": true
+        },
+        {
+          "id": "title",
+          "kind": "text",
+          "text": "Air Quality",
+          "font": "caption",
+          "weight": "semibold",
+          "color": "secondary"
+        },
+        {
+          "id": "gauge",
+          "kind": "gauge",
+          "value": "{{air.current.european_aqi}}",
+          "minValue": 0,
+          "maxValue": 100,
+          "text": "AQI",
+          "color": "green",
+          "width": 96,
+          "height": 96
+        },
+        {
+          "id": "pm",
+          "kind": "text",
+          "text": "PM2.5 {{air.current.pm2_5|number:1}} µg/m³",
+          "font": "caption2",
+          "color": "secondary"
+        }
+      ]
+    },
+    {
+      "family": "medium",
+      "root": "root",
+      "nodes": [
+        {
+          "id": "root",
+          "kind": "hstack",
+          "children": [
+            "gauge",
+            "right"
+          ],
+          "spacing": 16
+        },
+        {
+          "id": "gauge",
+          "kind": "gauge",
+          "value": "{{air.current.european_aqi}}",
+          "minValue": 0,
+          "maxValue": 100,
+          "text": "AQI",
+          "color": "teal",
+          "width": 110,
+          "height": 110
+        },
+        {
+          "id": "right",
+          "kind": "vstack",
+          "children": [
+            "temp",
+            "label",
+            "chart"
+          ],
+          "spacing": 2,
+          "fillWidth": true,
+          "fillHeight": true
+        },
+        {
+          "id": "temp",
+          "kind": "text",
+          "text": "{{wx.current.temperature_2m|round}}°",
+          "fontSize": 26,
+          "weight": "semibold",
+          "design": "rounded"
+        },
+        {
+          "id": "label",
+          "kind": "text",
+          "text": "Warsaw · today",
+          "font": "caption",
+          "color": "secondary"
+        },
+        {
+          "id": "chart",
+          "kind": "chart",
+          "series": "{{wx.hourly.temperature_2m}}",
+          "chartStyle": "line",
+          "color": "orange",
+          "fillWidth": true,
+          "height": 56
+        }
+      ]
+    }
+  ]
+}

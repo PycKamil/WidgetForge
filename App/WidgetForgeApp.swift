@@ -1,0 +1,192 @@
+import SwiftUI
+import WidgetForgeKit
+
+@main
+struct WidgetForgeApp: App {
+    @State private var model: AppModel
+
+    init() {
+        // Before AppModel exists, so a second copy never starts the MCP server or schedulers.
+        Self.handOffToRunningInstance()
+        _model = State(initialValue: AppModel())
+    }
+
+    /// Only one WidgetForge runs at a time: a second launch (another build, a second
+    /// `open -n`) brings the running one forward and quits.
+    private static func handOffToRunningInstance() {
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        let me = ProcessInfo.processInfo.processIdentifier
+        guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .first(where: { $0.processIdentifier != me && !$0.isTerminated }) else { return }
+        running.activate()
+        exit(0)
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environment(model)
+                .frame(minWidth: 900, minHeight: 600)
+                // Taps on a widget's `link` nodes come here: on macOS, WidgetKit opens the
+                // widget's app with the URL rather than the browser. Pass web links on.
+                .onOpenURL { url in
+                    if ["http", "https"].contains(url.scheme?.lowercased()) { NSWorkspace.shared.open(url) }
+                }
+                // Deliver them to the open window instead of creating a new one per tap.
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+        }
+        .defaultSize(width: 1180, height: 760)
+        .windowToolbarStyle(.unified)
+        .commands {
+            SidebarCommands()
+            InspectorCommands()
+            WidgetCommands(model: model)
+        }
+
+        Settings {
+            SettingsView()
+                .environment(model)
+        }
+    }
+}
+
+/// Menu bar commands for the selected widget.
+struct WidgetCommands: Commands {
+    let model: AppModel
+
+    var body: some Commands {
+        CommandMenu("Widget") {
+            Button("Reload Data") {
+                NotificationCenter.default.post(name: .reloadWidgetData, object: nil)
+            }
+            .keyboardShortcut("r")
+            .disabled(model.selectedDocument == nil)
+
+            Divider()
+
+            Button("Home") { model.selection = nil }
+                .keyboardShortcut("0")
+
+            Menu("Add Sample") {
+                ForEach(SampleWidget.all) { sample in
+                    Button(sample.spec.name) { model.addSample(sample) }
+                }
+                Divider()
+                Button("All Samples") { model.addAllSamples() }
+            }
+            .disabled(SampleWidget.all.isEmpty)
+
+            Divider()
+
+            Button("Delete Widget…") {
+                model.pendingDeletion = model.selectedDocument
+            }
+            .disabled(model.selectedDocument == nil)
+        }
+    }
+}
+
+extension Notification.Name {
+    static let reloadWidgetData = Notification.Name("WidgetForge.reloadWidgetData")
+}
+
+struct ContentView: View {
+    @Environment(AppModel.self) private var model
+    @State private var columnVisibility = NavigationSplitViewVisibility.all
+    @AppStorage("showInspector") private var showInspector = true
+    @AppStorage("inspectorTab") private var inspectorTab: InspectorTab = .versions
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 240, ideal: 270, max: 360)
+        } detail: {
+            ZStack {
+                if let doc = model.selectedDocument {
+                    EditorView(document: doc)
+                        .id(doc.id)
+                        .transition(.opacity)
+                } else {
+                    ConnectView()
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.18), value: model.selection)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let warning = model.extensionWarning {
+                    StaleExtensionBanner(message: warning)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy, value: model.extensionWarning)
+            // On the detail column itself: nested deeper, the split view never shows it.
+            .inspector(isPresented: Binding(
+                get: { showInspector && model.selectedDocument != nil },
+                set: { if model.selectedDocument != nil { showInspector = $0 } }
+            )) {
+                if let doc = model.selectedDocument {
+                    InspectorView(document: doc, tab: $inspectorTab)
+                        .inspectorColumnWidth(min: 270, ideal: 310, max: 440)
+                }
+            }
+        }
+        .confirmationDialog(
+            "Delete “\(model.pendingDeletion?.spec.name ?? "")”?",
+            isPresented: Binding(get: { model.pendingDeletion != nil }, set: { if !$0 { model.pendingDeletion = nil } }),
+            titleVisibility: .visible,
+            presenting: model.pendingDeletion
+        ) { doc in
+            Button("Delete", role: .destructive) {
+                withAnimation(.snappy) { model.delete(doc.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("The widget and all its versions are removed. Copies on your desktop stop showing it.")
+        }
+    }
+}
+
+struct SettingsView: View {
+    var body: some View {
+        TabView {
+            GeneralSettingsView()
+                .tabItem { Label("General", systemImage: "gearshape") }
+            SecretsSettingsView()
+                .frame(width: 520, height: 420)
+                .tabItem { Label("Secrets", systemImage: "key") }
+        }
+    }
+}
+
+struct GeneralSettingsView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        Form {
+            Section {
+                Toggle("Enable MCP server", isOn: $model.mcpEnabled)
+                LabeledContent("Port") {
+                    TextField("Port", value: $model.mcpPort, format: .number.grouping(.never))
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 90)
+                }
+                .disabled(!model.mcpEnabled)
+            } header: {
+                Text("AI Connection")
+            } footer: {
+                Text("AI clients connect to \(model.mcpEndpoint) to create and edit widgets. The server only listens on this Mac (127.0.0.1), and only while WidgetForge is open. Widgets keep working on the desktop when it's closed.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Section("Status") {
+                MCPStatusRow(showsSettingsLink: false)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}

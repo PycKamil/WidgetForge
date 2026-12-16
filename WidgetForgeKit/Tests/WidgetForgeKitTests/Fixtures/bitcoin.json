@@ -1,0 +1,42 @@
+{
+  "name": "Bitcoin",
+  "summary": "Bitcoin price in USD with 24h change and a 7-day sparkline (CoinGecko).",
+  "refreshMinutes": 15,
+  "background": { "style": "linear", "colors": ["#1C1917", "#292524"] },
+  "dataSources": [
+    { "id": "price", "url": "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true" },
+    { "id": "chart", "url": "https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=usd&days=7&interval=daily" }
+  ],
+  "layouts": [
+    {
+      "family": "small",
+      "root": "root",
+      "nodes": [
+        { "id": "root", "kind": "vstack", "children": ["head", "sp", "price", "change"], "spacing": 4, "fillWidth": true, "fillHeight": true },
+        { "id": "head", "kind": "hstack", "children": ["icon", "label"], "spacing": 6 },
+        { "id": "icon", "kind": "symbol", "symbol": "bitcoinsign.circle.fill", "font": "title3", "color": "#F7931A" },
+        { "id": "label", "kind": "text", "text": "BTC", "font": "headline", "color": "#E7E5E4" },
+        { "id": "sp", "kind": "spacer" },
+        { "id": "price", "kind": "text", "text": "{{price.bitcoin.usd|currency:USD}}", "fontSize": 24, "weight": "semibold", "design": "rounded", "color": "white", "lineLimit": 1 },
+        { "id": "change", "kind": "text", "text": "{{price.bitcoin.usd_24h_change|signed}}% today", "font": "caption", "weight": "medium", "color": "{{price.bitcoin.usd_24h_change|sign:#4ADE80:#F87171}}" }
+      ]
+    },
+    {
+      "family": "medium",
+      "root": "root",
+      "nodes": [
+        { "id": "root", "kind": "hstack", "children": ["left", "chart"], "spacing": 16 },
+        { "id": "left", "kind": "vstack", "children": ["head", "sp", "price", "change"], "spacing": 4, "fillHeight": true },
+        { "id": "head", "kind": "hstack", "children": ["icon", "label"], "spacing": 6 },
+        { "id": "icon", "kind": "symbol", "symbol": "bitcoinsign.circle.fill", "font": "title3", "color": "#F7931A" },
+        { "id": "label", "kind": "text", "text": "Bitcoin", "font": "headline", "color": "#E7E5E4" },
+        { "id": "sp", "kind": "spacer" },
+        { "id": "price", "kind": "text", "text": "{{price.bitcoin.usd|currency:USD}}", "fontSize": 26, "weight": "semibold", "design": "rounded", "color": "white", "lineLimit": 1 },
+        { "id": "change", "kind": "hstack", "children": ["arrow", "pct"], "spacing": 3 },
+        { "id": "arrow", "kind": "symbol", "symbol": "{{price.bitcoin.usd_24h_change|sign:arrow.up.right:arrow.down.right}}", "font": "caption", "color": "{{price.bitcoin.usd_24h_change|sign:#4ADE80:#F87171}}" },
+        { "id": "pct", "kind": "text", "text": "{{price.bitcoin.usd_24h_change|abs}}% · 24h", "font": "caption", "weight": "medium", "color": "{{price.bitcoin.usd_24h_change|sign:#4ADE80:#F87171}}" },
+        { "id": "chart", "kind": "chart", "series": "{{chart.prices.*.1}}", "chartStyle": "area", "color": "#F7931A", "fillWidth": true, "fillHeight": true }
+      ]
+    }
+  ]
+}

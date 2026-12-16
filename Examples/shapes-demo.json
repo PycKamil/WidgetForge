@@ -1,0 +1,9 @@
+{
+  "name": "Shapes demo",
+  "layouts": [],
+  "script": "\nconst BODY = \"M1 0h10v1h-10zM1 1h10v1h-10zM0 2h12v1h-12zM0 3h12v1h-12zM1 4h10v1h-10zM2 5h1v1h-1zM4 5h1v1h-1zM7 5h1v1h-1zM9 5h1v1h-1zM2 6h1v1h-1zM4 6h1v1h-1zM7 6h1v1h-1zM9 6h1v1h-1z\";\nconst EYES = \"M3 1h1v1h-1zM8 1h1v1h-1zM3 2h1v1h-1zM8 2h1v1h-1z\";\nconst Clawd = ({ size }) => (\n  <zstack>\n    <path d={BODY} viewBox=\"0 0 12 7\" color=\"#D97757\" width={size} height={size * 7 / 12} />\n    <path d={EYES} viewBox=\"0 0 12 7\" color=\"#1A1A1A\" width={size} height={size * 7 / 12} />\n  </zstack>\n);\nfunction render({ family }) {\n  const k = family === \"small\" ? 0.75 : 1;\n  return (\n    <vstack spacing={10} fillWidth fillHeight>\n      <hstack spacing={8}><Clawd size={30} /><text font=\"headline\" weight=\"semibold\">Claude Code</text></hstack>\n      <hstack spacing={family === \"small\" ? 6 : 10}>\n        <shape shape=\"circle\" gradient={[\"#D97757\", \"#F4B183\"]} gradientAngle={45} width={34 * k} height={34 * k} />\n        <shape shape=\"capsule\" stroke=\"blue\" lineWidth={3} width={60 * k} height={24 * k} />\n        <shape shape=\"roundedRectangle\" cornerRadius={6} color=\"green\" width={24 * k} height={24 * k} rotation={20} />\n        <path d=\"M12 2A10 10 0 1 1 2 12\" viewBox=\"0 0 24 24\" stroke=\"purple\" lineWidth={3} width={30 * k} height={30 * k} />\n      </hstack>\n      <text padding={8} cornerRadius={10} stroke=\"orange\" lineWidth={1.5} gradient={[\"#FFF4EC\", \"#FFE2CC\"]} gradientAngle={0} fillWidth>Card with border + gradient</text>\n    </vstack>\n  );\n}",
+  "families": [
+    "small",
+    "medium"
+  ]
+}

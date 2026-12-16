@@ -1,0 +1,115 @@
+import Foundation
+import JavaScriptCore
+
+/// Runs a `script` data source: JavaScript defining `load({ now })` that returns JSON.
+///
+/// The script gets three bridges: `fetch(url)` (synchronous HTTPS GET, body as text),
+/// `store.get(key)` / `store.set(key, value)` (persistent key-value storage shared by the
+/// app and the widget extension through the App Group) and `now` (epoch milliseconds).
+/// It runs wherever the resolver runs — app, widget extension, MCP, CLI — so, unlike a
+/// `command` source, it needs no approval and refreshes on the desktop too.
+public enum ScriptSource {
+    /// `storeDirectory` holds the `store` values; nil uses the shared one in `SpecStore`'s root.
+    /// `state` is the widget's button state (defaults overlaid by stored values), bound as `data.state`.
+    public static func run(script: String, timeout: TimeInterval, storeDirectory: URL? = nil,
+                           state: [String: JSONValue]? = nil) -> Result<JSONValue, Error> {
+        let js = JSContext()!
+        ScriptEngine.limitExecutionTime(of: js, limit: timeout)
+        var exception: String?
+        js.exceptionHandler = { _, value in
+            guard exception == nil, let value else { return }
+            let line = value.objectForKeyedSubscript("line").flatMap { $0.isUndefined ? nil : $0.toInt32() }
+            exception = (line.map { "line \($0): " } ?? "") + (value.toString() ?? "unknown error")
+        }
+        js.evaluateScript(prelude)
+        js.setObject(ScriptBridge(timeout: timeout, storeDir: storeDirectory), forKeyedSubscript: "__bridge" as NSString)
+        js.evaluateScript(script)
+        if let exception { return .failure(ScriptSourceError(message: "Script failed at load: \(exception)")) }
+        guard let load = js.objectForKeyedSubscript("load"), load.isObject else {
+            return .failure(ScriptSourceError(message: "The script must define `function load({ now })` returning JSON."))
+        }
+        var arg: [String: Any] = ["now": Date().timeIntervalSince1970 * 1000]
+        if let state, let encoded = try? JSONEncoder().encode(state),
+           let object = try? JSONSerialization.jsonObject(with: encoded) {
+            arg["state"] = object
+        }
+        js.setObject(arg, forKeyedSubscript: "__arg" as NSString)
+        js.evaluateScript("const data = __arg;")
+        let result = js.evaluateScript("JSON.stringify(load(Object.assign({}, __arg)) ?? null)")
+        if let exception {
+            if exception.contains("execution terminated") {
+                return .failure(ScriptSourceError(message: "load() took longer than \(Int(timeout)) s and was stopped."))
+            }
+            return .failure(ScriptSourceError(message: exception))
+        }
+        guard let json = result?.toString(), json != "null", json != "undefined",
+              let data = json.data(using: .utf8), let value = try? JSONValue(data: data) else {
+            return .failure(ScriptSourceError(message: "load() returned nothing JSON-serializable."))
+        }
+        return .success(value)
+    }
+
+    private static let prelude = """
+    const console = { log() {}, warn() {}, error() {} };
+    const fetch = (url) => __bridge.fetch(url);
+    const store = {
+      get: (key) => __bridge.storeGet(key),
+      set: (key, value) => __bridge.storeSet(key, String(value)),
+    };
+    """
+}
+
+struct ScriptSourceError: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+}
+
+/// The JavaScript side of a script data source: synchronous HTTPS and shared key-value storage.
+@objc protocol ScriptBridgeProtocol: JSExport {
+    func fetch(_ url: String) -> String?
+    func storeGet(_ key: String) -> String?
+    func storeSet(_ key: String, _ value: String)
+}
+
+final class ScriptBridge: NSObject, ScriptBridgeProtocol {
+    private let timeout: TimeInterval
+    private let storeDir: URL
+
+    init(timeout: TimeInterval, storeDir: URL? = nil) {
+        self.timeout = timeout
+        // Files in the App Group container, not a UserDefaults suite: cfprefsd maps a
+        // suite to the container differently per sandbox state, while both processes
+        // resolve SpecStore's root through the same entitlement.
+        self.storeDir = storeDir ?? SpecStore().root.appendingPathComponent("store", isDirectory: true)
+        super.init()
+    }
+
+    /// Synchronous HTTPS GET; the body as text, or nil on any failure.
+    func fetch(_ url: String) -> String? {
+        guard let url = URL(string: url), url.scheme == "https" || url.scheme == "http" else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.setValue("WidgetForge/0.1", forHTTPHeaderField: "User-Agent")
+        let semaphore = DispatchSemaphore(value: 0)
+        var body: String?
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            defer { semaphore.signal() }
+            guard let data, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
+            body = String(decoding: data, as: UTF8.self)
+        }.resume()
+        _ = semaphore.wait(timeout: .now() + timeout + 2)
+        return body
+    }
+
+    func storeGet(_ key: String) -> String? {
+        try? String(contentsOf: storeURL(key), encoding: .utf8)
+    }
+
+    func storeSet(_ key: String, _ value: String) {
+        try? FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        try? value.write(to: storeURL(key), atomically: true, encoding: .utf8)
+    }
+
+    private func storeURL(_ key: String) -> URL {
+        storeDir.appendingPathComponent(key.replacingOccurrences(of: "/", with: "_"))
+    }
+}

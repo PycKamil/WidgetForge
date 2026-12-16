@@ -1,0 +1,11 @@
+// Shared build settings. Don't edit this for your own signing setup:
+// copy Local.xcconfig.example to Local.xcconfig (git-ignored) and edit that.
+
+// Reverse-DNS prefix for the app's identifiers. Each Apple team needs its own
+// unique bundle IDs, so free Personal Teams should change this.
+BUNDLE_ID_PREFIX = com.widgetforge
+
+// Your Apple team ID (Xcode → Settings → Accounts). A free Personal Team works.
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

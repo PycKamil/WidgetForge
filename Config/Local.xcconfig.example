@@ -1,0 +1,7 @@
+// Copy to Config/Local.xcconfig (git-ignored) and fill in.
+
+// Your team ID: Xcode → Settings → Accounts → select team. A free Apple ID's Personal Team works.
+DEVELOPMENT_TEAM = ABCDE12345
+
+// Anything unique to you, e.g. a reversed domain or GitHub username.
+BUNDLE_ID_PREFIX = io.github.yourname.widgetforge
