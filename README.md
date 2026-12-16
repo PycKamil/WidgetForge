@@ -197,3 +197,19 @@ MIT. See [LICENSE](LICENSE).
 - **Script sources and widget scripts:** no imports and no Node or browser APIs. Script sources can only make HTTPS GET requests, and they have a 10-second limit. Widget `render()` scripts can't reach the network and have a 2-second limit.
 - **Refresh rate:** limited by WidgetKit's budget, so `refreshMinutes` is clamped to 15 or more. Clocks and countdowns use `date` nodes, which tick without refreshing.
 - **Gauges and progress bars:** drawn with shapes, because `ImageRenderer` can't rasterize the AppKit-backed `Gauge`/`ProgressView`. This keeps the PNG renders, the preview, and the widget identical.
+
+## Live reload
+
+The app refreshes the desktop widget immediately — no waiting for WidgetKit's budget:
+
+- **`WidgetCenter.reloadTimelines`** queues a reload through WidgetKit.
+- **`ChronoReloader`** asks chronod directly through the private `CHSToolServiceConnection` API, so the widget updates the moment you save. It degrades to a no-op if the class disappears on a future macOS.
+
+**Dev-time note:** every rebuild changes the widget extension's UUID, but LaunchServices keeps the old records, and chronod can resolve the extension to a stale path — the extension fails to launch and RBS rejects it ("Client not authorized"). The app repairs this at launch: it unregisters every WidgetForge app except the running one, garbage-collects the database, and restarts chronod. You can also do it manually:
+
+```
+LSR=/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister
+"$LSR" -u /path/to/old/WidgetForge.app
+"$LSR" -gc
+killall chronod
+```

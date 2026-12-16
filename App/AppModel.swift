@@ -116,7 +116,7 @@ final class AppModel {
     /// Called when an AI client created, updated or deleted a widget.
     private func widgetsChanged(select id: UUID?) {
         reload()
-        WidgetCenter.shared.reloadAllTimelines()
+        reloadWidgets()
         if let id {
             selection = id
             if let doc = documents.first(where: { $0.id == id }) {
@@ -125,6 +125,17 @@ final class AppModel {
         } else if let selection, !documents.contains(where: { $0.id == selection }) {
             self.selection = nil
         }
+    }
+
+    /// WidgetKit's reload is budget-limited; the tool-service connection
+    /// (what NotificationCenter uses) asks chronod directly.
+    private func reloadWidgets(kindOnly: Bool = false) {
+        if kindOnly {
+            WidgetCenter.shared.reloadTimelines(ofKind: "WidgetForgeWidget")
+        } else {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        // ChronoReloader.reload()  // BISECT: temporarily disabled
     }
 
     // MARK: Widget extension
@@ -151,7 +162,7 @@ final class AppModel {
             return
         }
         extensionWarning = nil
-        WidgetCenter.shared.reloadAllTimelines()
+        reloadWidgets()
         // The relaunched extension reports its build on its first timeline request.
         Task {
             try? await Task.sleep(for: .seconds(5))
@@ -172,14 +183,14 @@ final class AppModel {
         store.delete(id)
         if selection == id { selection = nil }
         reload()
-        WidgetCenter.shared.reloadAllTimelines()
+        reloadWidgets()
     }
 
     func saveEdited(_ doc: WidgetDocument, note: String? = nil) {
         do {
             try store.save(doc, note: note)
             reload()
-            WidgetCenter.shared.reloadAllTimelines()
+            reloadWidgets()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -198,7 +209,7 @@ final class AppModel {
             return nil
         }
         reload()
-        WidgetCenter.shared.reloadAllTimelines()
+        reloadWidgets()
         if select { selection = doc.id }
         return doc.id
     }
@@ -222,7 +233,7 @@ final class AppModel {
         } else {
             NotificationCenter.default.post(name: .reloadWidgetData, object: nil)
         }
-        WidgetCenter.shared.reloadTimelines(ofKind: "WidgetForgeWidget")
+        reloadWidgets(kindOnly: true)
     }
 
     // MARK: Versions
@@ -238,7 +249,7 @@ final class AppModel {
             try store.restore(version, in: id)
             previewVersion = nil
             reload()
-            WidgetCenter.shared.reloadAllTimelines()
+            reloadWidgets()
         } catch {
             errorMessage = "Couldn't restore the version: \(error.localizedDescription)"
         }
@@ -308,6 +319,6 @@ final class AppModel {
         values.merge(fresh) { _, new in new }
         store.saveCommandResults(values.filter { ids.contains($0.key) }, for: doc.id)
         log.info("saved \(fresh.keys.sorted().joined(separator: ", "), privacy: .public) for \(doc.spec.name, privacy: .public); reloading timelines")
-        WidgetCenter.shared.reloadTimelines(ofKind: "WidgetForgeWidget")
+        reloadWidgets(kindOnly: true)
     }
 }

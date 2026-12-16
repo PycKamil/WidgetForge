@@ -8,6 +8,11 @@ struct WidgetForgeApp: App {
     init() {
         // Before AppModel exists, so a second copy never starts the MCP server or schedulers.
         Self.handOffToRunningInstance()
+        // A rebuild changes the appex UUID; LaunchServices keeps the old records and
+        // chronod resolves the extension to a stale path. Clean them up when the
+        // extension isn't running (i.e. the registration is actually stale). Synchronous
+        // so it finishes before AppModel's schedulers relaunch the extension.
+        WidgetRegistrationRepair.repairIfStale()
         _model = State(initialValue: AppModel())
     }
 
