@@ -26,6 +26,17 @@ struct EditorView: View {
     /// A version picked in the inspector, shown on the canvas until restored or dismissed.
     private var previewVersion: WidgetVersion? { model.previewVersion }
 
+    /// The widget, or the variant picked in the toolbar or the Details pane.
+    private var instance: WidgetInstance {
+        WidgetInstance(document: document, variant: document.variants.first { $0.id == model.previewVariantID })
+    }
+
+    /// Reloads when the design or the shown variant (or its values) change.
+    private struct LoadKey: Hashable {
+        var spec: WidgetSpec
+        var variant: WidgetVariant?
+    }
+
     init(document: WidgetDocument) {
         self.document = document
         _family = State(initialValue: Self.preferredFamily(in: Self.previewFamilies(of: document.spec)))
@@ -49,6 +60,7 @@ struct EditorView: View {
     var body: some View {
         WidgetCanvas(
             document: document,
+            instanceID: instance.id,
             family: family,
             output: previewVersion == nil ? rendered : previewRendered,
             previewVersion: previewVersion,
@@ -61,7 +73,9 @@ struct EditorView: View {
         .navigationTitle(document.spec.name)
         .navigationSubtitle(document.spec.summary)
         .toolbar { toolbar }
-        .task(id: document.spec) { await loadData() }
+        .task(id: LoadKey(spec: document.spec, variant: instance.variant)) { await loadData() }
+        // Another variant's data: start from its cache, not the previous one's.
+        .onChange(of: instance.id) { context = nil }
         // Keep the picked size valid when the spec's sizes change (an AI update, or looking at a version).
         .onChange(of: families) {
             if !families.contains(family) {
@@ -86,6 +100,19 @@ struct EditorView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if !document.variants.isEmpty {
+            ToolbarItem(placement: .navigation) {
+                Picker("Variant", selection: Binding(
+                    get: { instance.variant?.id },
+                    set: { model.previewVariantID = $0 }
+                )) {
+                    Text("Default").tag(UUID?.none)
+                    Divider()
+                    ForEach(document.variants) { Text($0.name).tag(Optional($0.id)) }
+                }
+                .help("Preview the widget with a variant's settings")
+            }
+        }
         ToolbarItem(placement: .principal) {
             Picker("Size", selection: $family.animation(.spring(duration: 0.4, bounce: 0.18))) {
                 ForEach(families) { f in
@@ -156,19 +183,26 @@ struct EditorView: View {
     }
 
     private func loadData(force: Bool = false) async {
-        if !force, context == nil, let cached = model.store.loadCache(document.id) {
+        let instance = instance
+        let store = model.store
+        if !force, context == nil, let cached = store.loadCache(instance.id) {
             context = cached
-            rendered = await model.resolver.render(document.spec, context: model.store.contextWithState(cached, for: document))
+            rendered = await model.resolver.render(document.spec, context: store.context(cached, for: instance))
             model.editorOutput = rendered
         }
         isLoading = true
         defer { isLoading = false }
-        let fresh = await model.resolver.resolve(document.spec, storedState: model.store.loadState(document.id))
-        model.recordCommandResults(fresh, for: document)
-        context = fresh.merged(withFallback: model.store.loadCommandResults(document.id)).merged(withFallback: context)
+        let fresh = await model.resolver.resolve(document.spec, storedState: store.loadState(instance.id),
+                                                 parameters: instance.parameterValues)
+        // The user may have picked another variant while this one loaded.
+        guard instance.id == self.instance.id else { return }
+        model.recordCommandResults(fresh, for: instance)
+        var commands = store.loadCommandResults(instance.id)
+        if instance.isVariant { commands = commands?.merged(withFallback: store.loadCommandResults(document.id)) ?? store.loadCommandResults(document.id) }
+        context = fresh.merged(withFallback: commands).merged(withFallback: context)
         if let context {
-            model.store.saveCache(context, for: document.id)
-            let output = await model.resolver.render(document.spec, context: model.store.contextWithState(context, for: document))
+            store.saveCache(context, for: instance.id)
+            let output = await model.resolver.render(document.spec, context: store.context(context, for: instance))
             withAnimation(.easeOut(duration: 0.2)) { rendered = output }
             model.editorOutput = output
         }
@@ -177,9 +211,9 @@ struct EditorView: View {
     /// Redraws with the widget's current state, after a button changed it. No refetch.
     private func applyState() async {
         guard let context else { return }
-        let withState = model.store.contextWithState(context, for: document)
+        let withState = model.store.context(context, for: instance)
         let rerun = await model.resolver.rerunScripts(document.spec, context: withState)
-        model.store.saveCache(rerun, for: document.id)
+        model.store.saveCache(rerun, for: instance.id)
         let output = await model.resolver.render(document.spec, context: rerun)
         withAnimation(.snappy(duration: 0.25)) { rendered = output }
         model.editorOutput = output
@@ -190,7 +224,8 @@ struct EditorView: View {
         var ctx = context ?? .empty
         // An older design may read other data sources than the current one.
         if version.spec.dataSources != document.spec.dataSources {
-            ctx = await model.resolver.resolve(version.spec, storedState: model.store.loadState(document.id)).merged(withFallback: ctx)
+            ctx = await model.resolver.resolve(version.spec, storedState: model.store.loadState(instance.id),
+                                               parameters: instance.parameterValues).merged(withFallback: ctx)
         }
         let output = await model.resolver.render(version.spec, context: ctx)
         guard previewVersion?.id == version.id else { return }
@@ -220,6 +255,8 @@ extension WidgetFamilyKind {
 /// The widget at its real size on a desktop-like backdrop, scaled down only when it doesn't fit.
 struct WidgetCanvas: View {
     let document: WidgetDocument
+    /// The widget's or the previewed variant's id: buttons change its state.
+    let instanceID: UUID
     let family: WidgetFamilyKind
     let output: ScriptEngine.Output?
     let previewVersion: WidgetVersion?
@@ -293,7 +330,7 @@ struct WidgetCanvas: View {
     }
 
     private var buttonMaker: SpecActionButtonMaker {
-        let model = model, id = document.id
+        let model = model, id = instanceID
         return SpecActionButtonMaker { action, label in
             AnyView(Button { model.perform(action, for: id) } label: { label }.buttonStyle(.plain))
         }
@@ -698,6 +735,10 @@ struct DetailsPane: View {
                 }
             }
 
+            if !document.spec.parameters.isEmpty {
+                VariantsSection(document: document)
+            }
+
             if !document.spec.dataSources.isEmpty {
                 Section("Data Sources") {
                     ForEach(document.spec.dataSources) { source in
@@ -740,7 +781,7 @@ struct DetailsPane: View {
             }
 
             Section("On Your Desktop") {
-                Text("Right-click the desktop → Edit Widgets → \(widgetTypeName). Then right-click the widget → Edit “\(widgetTypeName)” to choose \(document.spec.name).")
+                Text("Right-click the desktop → Edit Widgets → \(widgetTypeName). Then right-click the widget → Edit “\(widgetTypeName)” to choose \(document.spec.name)\(document.variants.isEmpty ? "" : " or one of its variants, such as “\(WidgetInstance(document: document, variant: document.variants[0]).displayName)”").")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -756,6 +797,184 @@ struct DetailsPane: View {
 
     static func interval(_ minutes: Int) -> String {
         "Every " + Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide))
+    }
+}
+
+// MARK: - Variants
+
+/// The widget's variants: each a name plus values for the spec's parameters, offered on the
+/// desktop as “Widget · Name”.
+struct VariantsSection: View {
+    @Environment(AppModel.self) private var model
+    let document: WidgetDocument
+    @State private var expanded: UUID?
+
+    var body: some View {
+        Section {
+            ForEach(document.variants) { variant in
+                VariantEditor(document: document, variant: variant, isExpanded: Binding(
+                    get: { expanded == variant.id },
+                    set: { open in
+                        withAnimation(.snappy) { expanded = open ? variant.id : nil }
+                        if open { model.previewVariantID = variant.id }
+                    }
+                ))
+            }
+            Button {
+                let variant = WidgetVariant(name: model.newVariantName(for: document))
+                model.saveVariant(variant, in: document)
+                model.previewVariantID = variant.id
+                withAnimation(.snappy) { expanded = variant.id }
+            } label: {
+                Label("Add Variant", systemImage: "plus")
+            }
+            .buttonStyle(.borderless)
+        } header: {
+            Text("Variants")
+        } footer: {
+            Text(document.variants.isEmpty
+                 ? "Place \(document.spec.name) several times with different settings, such as another \(document.spec.parameters[0].label.lowercased()). Each variant appears in the desktop's widget picker."
+                 : "Each variant appears in the desktop's widget picker as “\(document.spec.name) · Name” and keeps its own data.")
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// One variant's name and values. Edits apply with Save, so typing doesn't refetch on every key.
+struct VariantEditor: View {
+    @Environment(AppModel.self) private var model
+    let document: WidgetDocument
+    let variant: WidgetVariant
+    @Binding var isExpanded: Bool
+
+    @State private var name = ""
+    @State private var values: [String: JSONValue] = [:]
+    @State private var confirmDelete = false
+
+    private var parameters: [WidgetParameter] { document.spec.parameters }
+
+    /// What would be saved: only values that differ from the defaults, so a variant follows the
+    /// widget's defaults for everything it doesn't set.
+    private var draft: WidgetVariant {
+        var out = variant
+        out.name = name.trimmingCharacters(in: .whitespaces)
+        out.values = overrides(values)
+        return out
+    }
+
+    private var isDirty: Bool {
+        draft.name != variant.name || draft.values != overrides(variant.values)
+    }
+
+    /// `values` checked against the parameters, without the ones equal to their defaults.
+    private func overrides(_ values: [String: JSONValue]) -> [String: JSONValue] {
+        let defaults = document.spec.parameterValues()
+        return document.spec.parameterValues(values).filter { defaults[$0.key] != $0.value }
+    }
+
+    private var nameProblem: String? {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty { return "Give the variant a name." }
+        if document.variants.contains(where: { $0.id != variant.id && $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            return "Another variant has this name."
+        }
+        return nil
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("Name", text: $name)
+                ForEach(parameters) { field($0) }
+                if let nameProblem, isDirty {
+                    Text(nameProblem).font(.caption).foregroundStyle(.red)
+                }
+                HStack {
+                    Button("Delete…", role: .destructive) { confirmDelete = true }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.red)
+                    Spacer()
+                    if isDirty {
+                        Button("Revert") { load() }
+                        Button("Save") { model.saveVariant(draft, in: document) }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(nameProblem != nil)
+                    }
+                }
+                .controlSize(.small)
+            }
+            .padding(.vertical, 4)
+        } label: {
+            HStack {
+                Text(variant.name)
+                Spacer()
+                Text(summary)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .onAppear(perform: load)
+        .onChange(of: variant) { load() }
+        .confirmationDialog("Delete the variant “\(variant.name)”?", isPresented: $confirmDelete) {
+            Button("Delete Variant", role: .destructive) {
+                if model.previewVariantID == variant.id { model.previewVariantID = nil }
+                model.deleteVariant(variant.id, in: document)
+            }
+        } message: {
+            Text("Desktop widgets showing “\(WidgetInstance(document: document, variant: variant).displayName)” go blank.")
+        }
+    }
+
+    /// The variant's values in one line, e.g. "Kraków · metric".
+    private var summary: String {
+        let all = document.spec.parameterValues(variant.values)
+        return parameters.compactMap { p in
+            guard let v = all[p.id] else { return nil }
+            if case .bool(let b) = v { return b ? p.label : nil }
+            return Self.text(v).nonEmpty
+        }.joined(separator: " · ")
+    }
+
+    private func load() {
+        name = variant.name
+        values = document.spec.parameterValues(variant.values)
+    }
+
+    @ViewBuilder
+    private func field(_ p: WidgetParameter) -> some View {
+        switch p.type {
+        case .text:
+            TextField(p.label, text: Binding(
+                get: { Self.text(values[p.id]) },
+                set: { values[p.id] = .string($0) }
+            ), prompt: p.placeholder.isEmpty ? nil : Text(p.placeholder))
+        case .number:
+            TextField(p.label, value: Binding(
+                get: { values[p.id]?.doubleValue ?? 0 },
+                set: { values[p.id] = .number($0) }
+            ), format: .number)
+        case .choice:
+            Picker(p.label, selection: Binding(
+                get: { Self.text(values[p.id]) },
+                set: { values[p.id] = .string($0) }
+            )) {
+                ForEach(p.options, id: \.self) { Text($0).tag($0) }
+            }
+        case .toggle:
+            Toggle(p.label, isOn: Binding(
+                get: { if case .bool(let b)? = values[p.id] { b } else { false } },
+                set: { values[p.id] = .bool($0) }
+            ))
+        }
+    }
+
+    private static func text(_ value: JSONValue?) -> String {
+        switch value {
+        case .string(let s)?: s
+        case .number(let n)?: n.rounded() == n ? String(Int64(n)) : String(n)
+        case .bool(let b)?: b ? "true" : "false"
+        default: ""
+        }
     }
 }
 

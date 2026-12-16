@@ -49,6 +49,8 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
     public var families: [WidgetFamilyKind]
     /// Initial values of the widget's state, which buttons change and `{{state.key}}` reads.
     public var state: [String: JSONValue]
+    /// Settings each variant of the widget can set, read as `{{param.id}}`; see `WidgetParameter`.
+    public var parameters: [WidgetParameter]
 
     public init(
         name: String,
@@ -60,7 +62,8 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
         layouts: [Layout],
         script: String = "",
         families: [WidgetFamilyKind] = [],
-        state: [String: JSONValue] = [:]
+        state: [String: JSONValue] = [:],
+        parameters: [WidgetParameter] = []
     ) {
         self.name = name
         self.summary = summary
@@ -72,6 +75,7 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
         self.script = script
         self.families = families
         self.state = state
+        self.parameters = parameters
     }
 
     public var hasScript: Bool { !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -82,7 +86,7 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, summary, refreshMinutes, liveSeconds, background, dataSources, layouts, script, families, state
+        case name, summary, refreshMinutes, liveSeconds, background, dataSources, layouts, script, families, state, parameters
     }
 
     // Omit the script fields when unused, keeping JSON-only specs terse.
@@ -98,6 +102,7 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
         if hasScript { try c.encode(script, forKey: .script) }
         if !families.isEmpty { try c.encode(families, forKey: .families) }
         if !state.isEmpty { try c.encode(state, forKey: .state) }
+        if !parameters.isEmpty { try c.encode(parameters, forKey: .parameters) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -112,6 +117,7 @@ public struct WidgetSpec: Codable, Hashable, Sendable {
         script = try c.decodeIfPresent(String.self, forKey: .script) ?? ""
         families = try c.decodeIfPresent([WidgetFamilyKind].self, forKey: .families) ?? []
         state = try c.decodeIfPresent([String: JSONValue].self, forKey: .state) ?? [:]
+        parameters = try c.decodeIfPresent([WidgetParameter].self, forKey: .parameters) ?? []
     }
 
     /// Families this spec has a layout for.
@@ -449,12 +455,39 @@ public struct WidgetDocument: Codable, Hashable, Sendable, Identifiable {
     /// Every prompt the user sent for this widget, oldest first.
     public var prompts: [String]
     public var spec: WidgetSpec
+    /// Named parameter values, each offered on the desktop as its own widget. Kept outside the
+    /// spec, so design updates and restored versions keep them.
+    public var variants: [WidgetVariant]
 
-    public init(id: UUID = UUID(), prompts: [String], spec: WidgetSpec) {
+    public init(id: UUID = UUID(), prompts: [String], spec: WidgetSpec, variants: [WidgetVariant] = []) {
         self.id = id
         self.createdAt = Date()
         self.updatedAt = Date()
         self.prompts = prompts
         self.spec = spec
+        self.variants = variants
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, createdAt, updatedAt, prompts, spec, variants }
+
+    // Documents saved before variants existed have none.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        prompts = try c.decodeIfPresent([String].self, forKey: .prompts) ?? []
+        spec = try c.decode(WidgetSpec.self, forKey: .spec)
+        variants = try c.decodeIfPresent([WidgetVariant].self, forKey: .variants) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(prompts, forKey: .prompts)
+        try c.encode(spec, forKey: .spec)
+        if !variants.isEmpty { try c.encode(variants, forKey: .variants) }
     }
 }

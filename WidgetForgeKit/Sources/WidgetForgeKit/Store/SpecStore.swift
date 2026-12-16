@@ -69,17 +69,25 @@ public struct SpecStore: Sendable {
         doc.updatedAt = Date()
         try Self.encoder.encode(doc).write(to: specURL(doc.id), options: .atomic)
         if previous?.spec != doc.spec {
+            // A new design may read other data: each variant refetches on its next timeline.
+            for variant in doc.variants { requestRefresh(variant.id) }
             let newRequest = doc.prompts.count > (previous?.prompts.count ?? 0) ? doc.prompts.last : nil
             saveVersion(WidgetVersion(createdAt: doc.updatedAt, note: note ?? newRequest, spec: doc.spec), for: doc.id)
         }
     }
 
     public func delete(_ id: UUID) {
+        for variant in load(id)?.variants ?? [] { deleteInstanceData(variant.id) }
         try? FileManager.default.removeItem(at: specURL(id))
-        try? FileManager.default.removeItem(at: cacheURL(id))
-        try? FileManager.default.removeItem(at: commandsURL(id))
+        removeCachedData(for: id)
         try? FileManager.default.removeItem(at: versionsDir(id))
         deleteState(id)
+    }
+
+    /// Removes the data cache and command output kept under `id` (a widget or a variant).
+    public func removeCachedData(for id: UUID) {
+        try? FileManager.default.removeItem(at: cacheURL(id))
+        try? FileManager.default.removeItem(at: commandsURL(id))
     }
 
     // MARK: Versions

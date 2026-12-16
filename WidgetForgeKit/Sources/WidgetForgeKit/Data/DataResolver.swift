@@ -7,7 +7,8 @@ public struct DataResolver: Sendable {
     public var maxImageBytes: Int
     /// Runs command data sources. Nil everywhere except the WidgetForge app, so the widget
     /// extension and CLI report command sources as unavailable and rely on cached results.
-    public var runCommand: (@Sendable (String) async -> Result<JSONValue, Error>)?
+    /// Gets the command and the parameter environment (`WF_PARAM_<ID>` variables).
+    public var runCommand: (@Sendable (String, [String: String]) async -> Result<JSONValue, Error>)?
     /// Values for `{{secret:NAME}}` placeholders in requests.
     public var secrets: SecretStore
     /// Where script sources keep `store` values; nil uses the shared App Group store.
@@ -15,7 +16,7 @@ public struct DataResolver: Sendable {
 
     public init(session: URLSession = .shared, timeout: TimeInterval = 10, maxImageBytes: Int = 2_000_000,
                 secrets: SecretStore = .shared,
-                runCommand: (@Sendable (String) async -> Result<JSONValue, Error>)? = nil) {
+                runCommand: (@Sendable (String, [String: String]) async -> Result<JSONValue, Error>)? = nil) {
         self.session = session
         self.timeout = timeout
         self.maxImageBytes = maxImageBytes
@@ -27,21 +28,25 @@ public struct DataResolver: Sendable {
     public static func withApprovedCommands(_ approvals: CommandApprovals = CommandApprovals(),
                                             runner: CommandRunner = CommandRunner(),
                                             secrets: SecretStore = .shared) -> DataResolver {
-        DataResolver(secrets: secrets, runCommand: { command in
+        DataResolver(secrets: secrets, runCommand: { command, environment in
             guard approvals.isApproved(command) else { return .failure(CommandError.notApproved) }
-            return await runner.run(command)
+            return await runner.run(command, environment: environment)
         })
     }
 
     /// `storedState` overlays the spec's initial state (the values buttons have set) before
-    /// sources run, so script data sources see it as `data.state`.
-    public func resolve(_ spec: WidgetSpec, storedState: [String: JSONValue]? = nil) async -> DataContext {
+    /// sources run, so script data sources see it as `data.state`. `parameters` are a
+    /// variant's values; missing ones (and all of them when nil) use the spec's defaults.
+    public func resolve(_ spec: WidgetSpec, storedState: [String: JSONValue]? = nil,
+                        parameters: [String: JSONValue]? = nil) async -> DataContext {
         var ctx = DataContext()
         ctx = ctx.withState(defaults: spec.state, stored: storedState)
+            .withParameters(spec.parameterValues(parameters))
         let state = ctx.state
+        let params = ctx.parameters ?? [:]
         await withTaskGroup(of: (String, Result<JSONValue, Error>).self) { group in
             for source in spec.dataSources {
-                group.addTask { (source.id, await self.fetch(source, state: state)) }
+                group.addTask { (source.id, await self.fetch(source, state: state, parameters: params)) }
             }
             for await (id, result) in group {
                 switch result {
@@ -69,8 +74,9 @@ public struct DataResolver: Sendable {
     public func rerunScripts(_ spec: WidgetSpec, context: DataContext) async -> DataContext {
         var ctx = context
         let state = ctx.state
+        let params = ctx.parameters ?? [:]
         for source in spec.dataSources where source.isScript {
-            if case let .success(value) = await fetch(source, state: state) {
+            if case let .success(value) = await fetch(source, state: state, parameters: params) {
                 ctx.values[source.id] = value
             }
         }
@@ -94,13 +100,18 @@ public struct DataResolver: Sendable {
         return ctx
     }
 
-    private func fetch(_ source: DataSource, state: [String: JSONValue]? = nil) async -> Result<JSONValue, Error> {
+    private func fetch(_ source: DataSource, state: [String: JSONValue]? = nil,
+                       parameters: [String: JSONValue] = [:]) async -> Result<JSONValue, Error> {
         if source.isScript {
-            return ScriptSource.run(script: source.script, timeout: timeout, storeDirectory: scriptStoreDirectory, state: state)
+            return ScriptSource.run(script: source.script, timeout: timeout, storeDirectory: scriptStoreDirectory,
+                                    state: state, parameters: parameters)
         }
         if source.isCommand {
             guard let runCommand else { return .failure(CommandError.unavailable) }
-            return await runCommand(source.command)
+            let environment = Dictionary(uniqueKeysWithValues: parameters.map {
+                ("WF_PARAM_" + $0.key.uppercased(), $0.value.plainText)
+            })
+            return await runCommand(source.command, environment)
         }
         // Fill in `{{secret:NAME}}` placeholders only now, so values never reach the spec or cache.
         let names = source.secretNames
@@ -117,9 +128,15 @@ public struct DataResolver: Sendable {
         } catch {
             return .failure(error)
         }
-        let fill = { (text: String) in names.isEmpty ? text : SecretPlaceholders.substitute(text, values: values) }
+        // Secrets first: a parameter value is the user's text and must not be able to pull in a secret.
+        let fill = { (text: String, encode: Bool) in
+            ParameterPlaceholders.substitute(
+                names.isEmpty ? text : SecretPlaceholders.substitute(text, values: values),
+                values: parameters, percentEncode: encode
+            )
+        }
 
-        guard let url = URL(string: fill(source.url)), url.scheme == "https" || url.scheme == "http" else {
+        guard let url = URL(string: fill(source.url, true)), url.scheme == "https" || url.scheme == "http" else {
             return .failure(ResolverError.badURL(source.url))
         }
         let redact = { (text: String) in values.isEmpty ? text : SecretPlaceholders.redact(text, values: values) }
@@ -134,9 +151,9 @@ public struct DataResolver: Sendable {
         req.httpMethod = source.method.uppercased()
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("WidgetForge/0.1", forHTTPHeaderField: "User-Agent")
-        for h in source.headers { req.setValue(fill(h.value), forHTTPHeaderField: fill(h.name)) }
+        for h in source.headers { req.setValue(fill(h.value, false), forHTTPHeaderField: fill(h.name, false)) }
         if !source.body.isEmpty {
-            req.httpBody = Data(fill(source.body).utf8)
+            req.httpBody = Data(fill(source.body, false).utf8)
             if req.value(forHTTPHeaderField: "Content-Type") == nil {
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             }
@@ -235,6 +252,15 @@ public struct SpecDiagnostics: Sendable {
             }
             if SecretPlaceholders.contains(source.command) || SecretPlaceholders.contains(source.script) {
                 problems.append("data source '\(source.id)': {{secret:NAME}} only works in `url`, `headers` and `body`")
+            }
+            let declared = Set(spec.parameters.map(\.id))
+            let referenced = ([source.url, source.body] + source.headers.flatMap { [$0.name, $0.value] })
+                .flatMap(ParameterPlaceholders.names(in:))
+            for name in Set(referenced).subtracting(declared).sorted() {
+                problems.append("data source '\(source.id)' uses {{param.\(name)}}, but the spec declares no parameter '\(name)'")
+            }
+            if !ParameterPlaceholders.names(in: source.command).isEmpty {
+                problems.append("data source '\(source.id)': {{param.…}} doesn't work in commands; read $WF_PARAM_<ID> instead")
             }
         }
         if spec.background.style == .image {

@@ -95,6 +95,23 @@ public enum SpecSchema {
         "script": {"type": "string", "description": "Optional JavaScript with JSX defining render({ data, family, size, now }). It returns elements named after node kinds, with the same props, and replaces the layouts for `families`. Use it when the widget needs logic: computed values, conditions, loops, lists, reusable components."},
         "state": {"type": "object", "description": "Initial values of the widget's state, which button actions change. Read it with {{state.<key>}} or data.state in a script. Keys: letters/digits/underscore.", "additionalProperties": true},
         "families": {"type": "array", "items": {"type": "string", "enum": \(enumList(WidgetFamilyKind.self))}, "description": "Sizes the script renders. Default: small and medium."},
+        "parameters": {
+          "type": "array",
+          "description": "Settings each variant of the widget sets (a city, a ticker), so one design can be placed several times. Read as {{param.<id>}} in layouts and URL sources, data.param in scripts, $WF_PARAM_<ID> in commands. Variants are saved with save_variant.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "type"],
+            "properties": {
+              "id": {"type": "string", "description": "Letters/digits/underscore, e.g. 'city'."},
+              "title": {"type": "string", "description": "Label in the app's variant form, e.g. 'City'."},
+              "type": {"type": "string", "enum": \(enumList(WidgetParameter.Kind.self))},
+              "default": {"description": "Value the widget itself uses (string, number or boolean)."},
+              "options": {"type": "array", "items": {"type": "string"}, "description": "choice only: the values offered."},
+              "placeholder": {"type": "string", "description": "Hint in an empty text field."}
+            }
+          }
+        },
         "background": {
           "type": "object",
           "additionalProperties": false,

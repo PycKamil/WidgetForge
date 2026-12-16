@@ -118,6 +118,25 @@ public enum DesignGuide {
     Buttons work on the desktop and in the WidgetForge app's preview; `preview_widget` shows \
     their labels only.
 
+    ## Parameters and variants
+    When the user may want the same widget for different things (cities, tickers, repos, \
+    currencies), don't hard-code them: declare `parameters` and read them as {{param.<id>}}. \
+    Each parameter has an `id` (letters, digits, underscores), a `title` shown in the app's form, \
+    a `type` (text, number, choice with `options`, toggle) and a `default`:
+    "parameters": [{"id": "city", "title": "City", "type": "text", "default": "London"}, \
+    {"id": "units", "title": "Units", "type": "choice", "options": ["metric", "imperial"], "default": "metric"}]
+    - Layouts and image URLs: {{param.city}}, with filters like any binding.
+    - URL sources: {{param.city}} in `url` (the value is URL-encoded for you), `headers` and `body`; \
+    no filters there. Example: "https://api.example.com/weather?q={{param.city}}&units={{param.units}}".
+    - Scripts: `data.param.city` in render() and in a script source's load({ now, param }).
+    - Command sources: $WF_PARAM_CITY (the id in capitals); never put {{param.…}} in a command.
+    The widget itself uses the defaults. Each variant (a name plus values, saved with \
+    `save_variant` or by the user in the app) appears in the desktop widget picker as \
+    "<widget> · <variant>" and keeps its own data and state. When the user asks for the same widget \
+    for several cities, make one widget with a parameter and one variant per city, not copies.
+    For an API that needs coordinates, take the place as a parameter and look it up in a script \
+    source (a geocoding API), or ask for latitude and longitude as number parameters.
+
     ## Background
     `background` is optional and fills the whole widget edge to edge, behind the padding. Omit it \
     (or use style "system") for the standard widget background, which adapts to light and dark mode; \

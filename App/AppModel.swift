@@ -30,6 +30,8 @@ final class AppModel {
     }
     /// An earlier version the user is looking at on the canvas.
     var previewVersion: WidgetVersion?
+    /// The variant shown on the canvas; ignored when it isn't one of the selected widget's.
+    var previewVariantID: UUID?
     /// The selected widget as the editor last drew it (data and script applied).
     var editorOutput: ScriptEngine.Output?
     /// Sidebar filter.
@@ -129,7 +131,7 @@ final class AppModel {
         if let id {
             selection = id
             if let doc = documents.first(where: { $0.id == id }) {
-                Task { await refreshCommands(for: doc, force: true) }
+                Task { await refreshCommands(forAllOf: doc, force: true) }
             }
         } else if let selection, !documents.contains(where: { $0.id == selection }) {
             self.selection = nil
@@ -240,6 +242,54 @@ final class AppModel {
         }
     }
 
+    // MARK: Variants
+
+    /// Adds `variant` to `doc`, or replaces the one with its id. Its old data is dropped, so the
+    /// desktop and the preview fetch it again with the new values.
+    func saveVariant(_ variant: WidgetVariant, in doc: WidgetDocument) {
+        guard var current = store.load(doc.id) else { return }
+        if let index = current.variants.firstIndex(where: { $0.id == variant.id }) {
+            guard current.variants[index] != variant else { return }
+            let valuesChanged = current.variants[index].values != variant.values
+            current.variants[index] = variant
+            if valuesChanged {
+                store.removeCachedData(for: variant.id)
+                store.requestRefresh(variant.id)
+            }
+        } else {
+            current.variants.append(variant)
+        }
+        do {
+            try store.save(current)
+            reload()
+            reloadWidgets()
+            Task { await refreshCommands(for: WidgetInstance(document: current, variant: variant), force: true) }
+        } catch {
+            errorMessage = "Couldn't save the variant: \(error.localizedDescription)"
+        }
+    }
+
+    func deleteVariant(_ id: UUID, in doc: WidgetDocument) {
+        guard var current = store.load(doc.id) else { return }
+        current.variants.removeAll { $0.id == id }
+        do {
+            try store.save(current)
+            store.deleteInstanceData(id)
+            reload()
+            reloadWidgets()
+        } catch {
+            errorMessage = "Couldn't delete the variant: \(error.localizedDescription)"
+        }
+    }
+
+    /// A name for a new variant that the widget doesn't use yet: "Variant 2", …
+    func newVariantName(for doc: WidgetDocument) -> String {
+        let taken = Set(doc.variants.map { $0.name.lowercased() })
+        var n = doc.variants.count + 1
+        while taken.contains("variant \(n)") { n += 1 }
+        return "Variant \(n)"
+    }
+
     // MARK: Samples
 
     /// Adds a fresh copy of `sample` to the user's widgets and selects it.
@@ -309,15 +359,15 @@ final class AppModel {
     func approveCommands(_ commands: [String], for doc: WidgetDocument) async {
         commands.forEach(approvals.approve)
         approvalsVersion += 1
-        await refreshCommands(for: doc, force: true)
+        await refreshCommands(forAllOf: doc, force: true)
     }
 
     /// Fetches fresh data for every widget: commands run now, and each widget's next
     /// timeline skips its cache (that's where web and script sources are fetched).
     func refreshAllWidgets() {
-        for doc in documents {
-            store.requestRefresh(doc.id)
-            Task { await refreshCommands(for: doc, force: true) }
+        for instance in documents.flatMap(\.instances) {
+            store.requestRefresh(instance.id)
+            Task { await refreshCommands(for: instance, force: true) }
         }
         reloadWidgets()
     }
@@ -327,8 +377,8 @@ final class AppModel {
         scheduler = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                for doc in self.documents where doc.spec.dataSources.contains(where: \.isCommand) {
-                    await self.refreshCommands(for: doc)
+                for instance in self.documents.flatMap(\.instances) where !instance.ownCommandSources(in: instance.spec.dataSources).isEmpty {
+                    await self.refreshCommands(for: instance)
                 }
                 try? await Task.sleep(for: .seconds(60))
             }
@@ -341,31 +391,40 @@ final class AppModel {
         liveScheduler = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                for doc in self.documents where doc.spec.effectiveLiveSeconds != nil {
-                    Task { await self.refreshCommands(for: doc) }
+                for instance in self.documents.flatMap(\.instances) where instance.spec.effectiveLiveSeconds != nil {
+                    Task { await self.refreshCommands(for: instance) }
                 }
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
     }
 
-    /// Runs a widget's approved commands and hands the output to the widget extension.
-    func refreshCommands(for doc: WidgetDocument, force: Bool = false) async {
-        let sources = doc.spec.dataSources.filter { $0.isCommand && approvals.isApproved($0.command) }
-        guard !sources.isEmpty, !runningCommands.contains(doc.id) else {
+    /// Runs the commands of a widget and of each of its variants.
+    func refreshCommands(forAllOf doc: WidgetDocument, force: Bool = false) async {
+        for instance in doc.instances { await refreshCommands(for: instance, force: force) }
+    }
+
+    /// Runs a widget's (or variant's) approved commands and hands the output to the widget extension.
+    /// A variant runs only the commands that read its parameters; the widget's output covers the rest.
+    func refreshCommands(for instance: WidgetInstance, force: Bool = false) async {
+        let doc = instance.document
+        let id = instance.id
+        let sources = instance.ownCommandSources(in: doc.spec.dataSources).filter { approvals.isApproved($0.command) }
+        guard !sources.isEmpty, !runningCommands.contains(id) else {
+            if instance.isVariant, sources.isEmpty { return }
             log.debug("skip \(doc.spec.name, privacy: .public): \(sources.isEmpty ? "no approved command sources" : "already running", privacy: .public)")
             return
         }
         let interval = doc.spec.effectiveLiveSeconds.map(Double.init) ?? Double(doc.spec.effectiveRefreshMinutes * 60)
         // A little slack so a 1 s widget doesn't skip a beat to scheduler jitter.
-        if !force, let last = lastCommandRun[doc.id], Date().timeIntervalSince(last) < interval - 0.1 {
+        if !force, let last = lastCommandRun[id], Date().timeIntervalSince(last) < interval - 0.1 {
             if doc.spec.effectiveLiveSeconds != nil { return }
             log.debug("skip \(doc.spec.name, privacy: .public): throttled, \(Int(Date().timeIntervalSince(last)), privacy: .public) s since last run")
             return
         }
-        runningCommands.insert(doc.id)
-        defer { runningCommands.remove(doc.id) }
-        lastCommandRun[doc.id] = Date()
+        runningCommands.insert(id)
+        defer { runningCommands.remove(id) }
+        lastCommandRun[id] = Date()
         if doc.spec.effectiveLiveSeconds == nil {
             log.info("running \(sources.count, privacy: .public) command(s) for \(doc.spec.name, privacy: .public)")
         }
@@ -373,12 +432,14 @@ final class AppModel {
         var subset = doc.spec
         subset.dataSources = sources
         subset.layouts = []
-        recordCommandResults(await resolver.resolve(subset), for: doc)
+        recordCommandResults(await resolver.resolve(subset, parameters: instance.parameterValues), for: instance)
     }
 
     /// Keeps the latest successful command output; failed commands keep their previous value.
-    func recordCommandResults(_ ctx: DataContext, for doc: WidgetDocument) {
-        let ids = Set(doc.spec.dataSources.filter(\.isCommand).map(\.id))
+    func recordCommandResults(_ ctx: DataContext, for instance: WidgetInstance) {
+        let doc = instance.document
+        let ids = Set(instance.ownCommandSources(in: doc.spec.dataSources).map(\.id))
+        guard !ids.isEmpty else { return }
         let fresh = ctx.values.filter { ids.contains($0.key) }
         guard !fresh.isEmpty else {
             log.error("no values resolved for \(doc.spec.name, privacy: .public): \(ctx.errors, privacy: .public)")
@@ -387,9 +448,9 @@ final class AppModel {
         if !ctx.errors.isEmpty {
             log.warning("errors for \(doc.spec.name, privacy: .public): \(ctx.errors, privacy: .public)")
         }
-        var values = store.loadCommandResults(doc.id)?.values ?? [:]
+        var values = store.loadCommandResults(instance.id)?.values ?? [:]
         values.merge(fresh) { _, new in new }
-        store.saveCommandResults(values.filter { ids.contains($0.key) }, for: doc.id)
+        store.saveCommandResults(values.filter { ids.contains($0.key) }, for: instance.id)
         if doc.spec.effectiveLiveSeconds != nil {
             // WidgetKit's budget would throttle a reload every second, so ask chronod directly,
             // and only for the live kind so the other widgets on the desktop don't redraw too.

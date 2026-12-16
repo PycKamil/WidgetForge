@@ -137,6 +137,10 @@ public final class WidgetMCPServer: Sendable {
         "type": "string",
         "description": "The user's request in their own words. Kept as the widget's history.",
     ]
+    static let variantProperty: [String: Any] = [
+        "type": "string",
+        "description": "Variant id (from get_widget or save_variant) or its exact name.",
+    ]
     static let familyProperty: [String: Any] = [
         "type": "string",
         "enum": WidgetFamilyKind.allCases.map(\.rawValue) + ["all"],
@@ -171,6 +175,7 @@ public final class WidgetMCPServer: Sendable {
             tool("preview_widget", "Preview widget",
                  "Renders a widget to PNG with live data, exactly as it appears on the desktop. Pass `id` for a saved widget, or `spec` to try an unsaved one. Use `appearance` dark to check the widget in dark mode.",
                  ["id": idProperty, "spec": spec, "family": familyProperty,
+                  "variant": ["type": "string", "description": "With `id`: render this variant (id or name) instead of the widget's default parameters."],
                   "appearance": ["type": "string", "enum": ["light", "dark"], "description": "Light (default) or dark mode."]],
                  readOnly: true),
             tool("sample_data_source", "Sample data source",
@@ -187,6 +192,15 @@ public final class WidgetMCPServer: Sendable {
                  readOnly: true),
             tool("delete_widget", "Delete widget", "Deletes a widget. Desktop widgets showing it go blank.",
                  ["id": idProperty], required: ["id"], destructive: true),
+            tool("save_variant", "Save variant",
+                 "Adds or changes a variant of a widget that declares `parameters`: a name plus values, e.g. name \"Kraków\" with {\"city\": \"Kraków\"}. Each variant appears in the desktop widget picker as \"<widget> · <variant>\" and keeps its own data. Then fetches the variant's data and reports problems like create_widget. Pass `variantId` to change an existing variant.",
+                 ["id": idProperty,
+                  "name": ["type": "string", "description": "Variant name shown after the widget's name, e.g. \"Kraków\"."],
+                  "values": ["type": "object", "additionalProperties": true, "description": "Values by parameter id. Parameters left out use their defaults."],
+                  "variantId": variantProperty],
+                 required: ["id", "name"]),
+            tool("delete_variant", "Delete variant", "Deletes a variant of a widget. Desktop widgets showing it go blank.",
+                 ["id": idProperty, "variantId": variantProperty], required: ["id", "variantId"], destructive: true),
         ]
     }
 
@@ -199,20 +213,29 @@ public final class WidgetMCPServer: Sendable {
             let docs = store.list()
             guard !docs.isEmpty else { return .text("No widgets yet. Create one with create_widget.") }
             let rows: [[String: Any]] = docs.map {
-                [
+                var row: [String: Any] = [
                     "id": $0.id.uuidString,
                     "name": $0.spec.name,
                     "summary": $0.spec.summary,
                     "sizes": $0.spec.supportedFamilies.map(\.rawValue),
                     "updatedAt": ISO8601DateFormatter().string(from: $0.updatedAt),
                 ]
+                if !$0.variants.isEmpty { row["variants"] = $0.variants.map { ["id": $0.id.uuidString, "name": $0.name] } }
+                return row
             }
             return .text(Self.pretty(rows))
 
         case "get_widget":
             let doc = try loadDocument(args)
             let specObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(doc.spec))
-            return .text(Self.pretty(["id": doc.id.uuidString, "requests": doc.prompts, "spec": specObject]))
+            var result: [String: Any] = ["id": doc.id.uuidString, "requests": doc.prompts, "spec": specObject]
+            if !doc.variants.isEmpty {
+                result["variants"] = try doc.variants.map { variant in
+                    ["id": variant.id.uuidString, "name": variant.name,
+                     "values": try JSONSerialization.jsonObject(with: JSONEncoder().encode(doc.spec.parameterValues(variant.values)))]
+                }
+            }
+            return .text(Self.pretty(result))
 
         case "create_widget":
             let spec = try Self.decodeSpec(args["spec"])
@@ -229,12 +252,15 @@ public final class WidgetMCPServer: Sendable {
         case "preview_widget":
             let spec: WidgetSpec
             var cached: DataContext?
+            var instance: WidgetInstance?
             if args["spec"] != nil {
                 spec = try Self.decodeSpec(args["spec"])
             } else {
                 let doc = try loadDocument(args)
+                let variant = try Self.nonEmpty(args["variant"]).map { try findVariant($0, in: doc) }
+                instance = WidgetInstance(document: doc, variant: variant)
                 spec = doc.spec
-                cached = store.loadCache(doc.id)
+                cached = store.loadCache(instance!.id)
             }
             let families: [WidgetFamilyKind]
             switch args["family"] as? String ?? "all" {
@@ -245,11 +271,11 @@ public final class WidgetMCPServer: Sendable {
             }
             guard !families.isEmpty else { throw ToolError("The spec has no layouts to render.") }
             let scheme: ColorScheme = (args["appearance"] as? String) == "dark" ? .dark : .light
-            let doc = (args["id"] as? String).flatMap { UUID(uuidString: $0) }.flatMap { store.load($0) }
-            var resolved = await resolver.resolve(spec, storedState: doc.map { store.loadState($0.id) })
+            var resolved = await resolver.resolve(spec, storedState: instance.map { store.loadState($0.id) },
+                                                  parameters: instance?.parameterValues)
                 .merged(withFallback: cached)
-            if let doc {
-                resolved = store.contextWithState(resolved, for: doc)
+            if let instance {
+                resolved = store.context(resolved, for: instance)
             }
             let rendered = await resolver.render(spec, context: resolved)
             let ctx = rendered.context
@@ -287,6 +313,58 @@ public final class WidgetMCPServer: Sendable {
                 return .text("No secrets yet. If an API needs a key, ask the user to add it in WidgetForge → Settings → Secrets (a name such as OPENWEATHER_KEY, the key, and the API's host), then use {{secret:NAME}}.")
             }
             return .text(Self.pretty(list.map { ["name": $0.name, "placeholder": "{{secret:\($0.name)}}", "hosts": $0.hosts] }))
+
+        case "save_variant":
+            var doc = try loadDocument(args)
+            guard !doc.spec.parameters.isEmpty else {
+                throw ToolError("\"\(doc.spec.name)\" declares no `parameters`. Add them to the spec with update_widget first, e.g. {\"id\": \"city\", \"title\": \"City\", \"type\": \"text\", \"default\": \"London\"}, and read them as {{param.city}}.")
+            }
+            guard let name = Self.nonEmpty(args["name"]) else { throw ToolError("`name` is required.") }
+            let values = try Self.variantValues(args["values"], for: doc.spec)
+            var variant: WidgetVariant
+            if let ref = Self.nonEmpty(args["variantId"]) {
+                variant = try findVariant(ref, in: doc)
+                variant.name = name
+                variant.values = values
+            } else {
+                variant = WidgetVariant(name: name, values: values)
+            }
+            if doc.variants.contains(where: { $0.id != variant.id && $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+                throw ToolError("\"\(doc.spec.name)\" already has a variant named \"\(name)\". Pass its `variantId` to change it, or pick another name.")
+            }
+            if let index = doc.variants.firstIndex(where: { $0.id == variant.id }) {
+                doc.variants[index] = variant
+            } else {
+                doc.variants.append(variant)
+            }
+            try store.save(doc)
+            let instance = WidgetInstance(document: doc, variant: variant)
+            // New values mean different data: drop what was fetched for the old ones.
+            store.removeCachedData(for: variant.id)
+            let fetched = await resolver.resolve(doc.spec, storedState: store.loadState(variant.id), parameters: instance.parameterValues)
+            store.saveCache(fetched, for: variant.id)
+            let rendered = await resolver.render(doc.spec, context: store.context(fetched, for: instance))
+            await onChange(doc.id)
+            let note = await statusNote().map { "\n\n⚠️ \($0)" } ?? ""
+            let shown = Self.pretty(try JSONSerialization.jsonObject(with: JSONEncoder().encode(instance.parameterValues)))
+            return .text("""
+            Saved variant "\(variant.name)" of "\(doc.spec.name)" (variant id: \(variant.id.uuidString)). On the desktop, \
+            pick "\(instance.displayName)" in the widget's Edit menu.
+
+            Values: \(shown)
+
+            \(Self.dataReport(spec: rendered.spec, context: rendered.context, id: doc.id))\(note)
+            """)
+
+        case "delete_variant":
+            var doc = try loadDocument(args)
+            guard let ref = Self.nonEmpty(args["variantId"]) else { throw ToolError("`variantId` is required.") }
+            let variant = try findVariant(ref, in: doc)
+            doc.variants.removeAll { $0.id == variant.id }
+            try store.save(doc)
+            store.deleteInstanceData(variant.id)
+            await onChange(doc.id)
+            return .text("Deleted variant \"\(variant.name)\" of \"\(doc.spec.name)\".")
 
         case "delete_widget":
             let doc = try loadDocument(args)
@@ -357,6 +435,10 @@ public final class WidgetMCPServer: Sendable {
         if spec.layouts.isEmpty && !spec.hasScript { return "`layouts` is empty; provide at least small and medium, or a `script`." }
         let ids = spec.dataSources.map(\.id)
         if ids.contains(DataContext.stateKey) { return "the data source id 'state' is reserved for the widget's state." }
+        if ids.contains(DataContext.parameterKey) { return "the data source id 'param' is reserved for the widget's parameters." }
+        let paramIDs = spec.parameters.map(\.id)
+        if Set(paramIDs).count != paramIDs.count { return "parameter ids must be unique." }
+        if let problem = spec.parameters.lazy.compactMap(\.problem).first { return problem + "." }
         if Set(ids).count != ids.count { return "data source ids must be unique." }
         for source in spec.dataSources {
             let creds = source.literalCredentials
@@ -378,6 +460,46 @@ public final class WidgetMCPServer: Sendable {
             throw ToolError("No widget with id \(raw). Call list_widgets to see the ids.")
         }
         return doc
+    }
+
+    /// A variant of `doc` by id or exact (case-insensitive) name.
+    func findVariant(_ ref: String, in doc: WidgetDocument) throws -> WidgetVariant {
+        if let id = UUID(uuidString: ref), let v = doc.variants.first(where: { $0.id == id }) { return v }
+        if let v = doc.variants.first(where: { $0.name.caseInsensitiveCompare(ref) == .orderedSame }) { return v }
+        let known = doc.variants.map { "\"\($0.name)\" (\($0.id.uuidString))" }.joined(separator: ", ")
+        throw ToolError("\"\(doc.spec.name)\" has no variant \"\(ref)\". " + (known.isEmpty ? "It has no variants yet." : "Its variants: \(known)."))
+    }
+
+    /// Checks a `save_variant` `values` object against the spec's parameters.
+    static func variantValues(_ value: Any?, for spec: WidgetSpec) throws -> [String: JSONValue] {
+        guard let value, !(value is NSNull) else { return [:] }
+        let object: [String: Any]
+        switch value {
+        case let o as [String: Any]: object = o
+        case let s as String:
+            guard let o = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] else {
+                throw ToolError("`values` must be an object of parameter values.")
+            }
+            object = o
+        default: throw ToolError("`values` must be an object of parameter values.")
+        }
+        var out: [String: JSONValue] = [:]
+        let params = Dictionary(uniqueKeysWithValues: spec.parameters.map { ($0.id, $0) })
+        for (key, raw) in object {
+            guard let param = params[key] else {
+                throw ToolError("\"\(spec.name)\" has no parameter '\(key)'. Its parameters: \(spec.parameters.map(\.id).joined(separator: ", ")).")
+            }
+            let json = JSONValue(any: raw)
+            if param.type == .choice, !param.options.contains(json.plainText) {
+                throw ToolError("'\(key)' must be one of: \(param.options.joined(separator: ", ")).")
+            }
+            if param.type == .number, json.doubleValue == nil,
+               Double(json.plainText.trimmingCharacters(in: .whitespaces)) == nil {
+                throw ToolError("'\(key)' must be a number.")
+            }
+            out[key] = param.coerce(json)
+        }
+        return out
     }
 
     /// Decodes a spec passed as a JSON object, or as a JSON string (some clients stringify nested objects).

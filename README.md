@@ -67,6 +67,23 @@ A `button` node runs an `action` when clicked, on the desktop (through an App In
 
 When a button changes state, the widget's **script data sources re-run right away** — without refetching network or command data — so a widget whose script reads `data.state` (a timer, a tracker) updates on the click, on the desktop and in the preview. See `Examples/pomodoro.json`, whose play/pause, skip and reset buttons drive a timer kept in `store`, and `Examples/water-tracker.json` for a simpler tracker that reads state through bindings.
 
+## Parameters and variants
+
+A widget can declare `parameters`, so one design can be placed several times with different settings: a weather widget for two cities, a price widget for several tickers.
+
+```json
+"parameters": [
+  { "id": "city", "title": "City", "type": "text", "default": "London" },
+  { "id": "units", "title": "Units", "type": "choice", "options": ["metric", "imperial"], "default": "metric" }
+]
+```
+
+- **Types:** `text`, `number`, `choice` (with `options`) and `toggle`. Each has a `default`, which the widget itself uses.
+- **Reading them:** `{{param.city}}` in layouts and in a URL source's `url` (URL-encoded for you), `headers` and `body`; `data.param.city` in scripts and in a script source's `load({ now, param })`; `$WF_PARAM_CITY` in command sources. Commands get environment variables rather than the value pasted into the command text, so a value can't run shell code and the approved command is exactly what runs.
+- **Variants:** a name plus values. Add them in the app (the widget's Details pane → Variants) or have the AI call `save_variant`. Each variant appears in the desktop's widget picker as "Weather · Kraków".
+- **Separate data:** each variant has its own data cache and button state. A variant runs only the command sources that read `$WF_PARAM_…`; it shares the others' output with the widget.
+- **Updates:** variants belong to the widget, not the spec, so design updates and restored versions keep them. After a design change, each variant refetches its data.
+
 ## Data sources
 
 Most widgets read public JSON APIs: a data source with a `url` (optionally with `method`, `headers` and `body`), bound as `{{id.path}}`. A source can instead be a local command or a script.
@@ -144,6 +161,7 @@ Then ask: *"Make me a WidgetForge widget with the weather in Kraków and an hour
 |---|---|
 | `get_design_guide` | The layout model, node kinds, binding filters, and design rules. Also sent as the server's `instructions`. |
 | `sample_data_source` | Fetches a JSON API and returns a truncated sample, so the AI can write correct binding paths. |
+| `save_variant` / `delete_variant` | Adds, changes or removes a variant of a widget that declares `parameters`. |
 | `create_widget` / `update_widget` | Saves a spec, fetches its data, and reports unresolved `{{bindings}}` with real response samples. The AI repairs and calls `update_widget` until it's clean. |
 | `preview_widget` | Renders the widget to PNG with live data, so the AI can see what it made. |
 | `list_secrets` | Names of the API keys stored in WidgetForge and the hosts each may be sent to. Never the values. |

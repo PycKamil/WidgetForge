@@ -141,16 +141,17 @@ public extension SpecStore {
     }
 
     /// Runs a button's action for a widget. Refresh only asks the next timeline to refetch.
+    /// `id` is a widget's or a variant's: each keeps its own state.
     func perform(_ action: NodeAction, for id: UUID) {
         guard action.changesState else {
             requestRefresh(id)
             return
         }
-        guard let doc = load(id) else { return }
+        guard let spec = instance(id)?.spec else { return }
         var state = loadState(id)
-        action.apply(to: &state, defaults: doc.spec.state)
+        action.apply(to: &state, defaults: spec.state)
         // Values equal to the initial ones needn't be stored.
-        state = state.filter { doc.spec.state[$0.key] != $0.value }
+        state = state.filter { spec.state[$0.key] != $0.value }
         saveState(state, for: id)
     }
 

@@ -10,9 +10,11 @@ import JavaScriptCore
 /// `command` source, it needs no approval and refreshes on the desktop too.
 public enum ScriptSource {
     /// `storeDirectory` holds the `store` values; nil uses the shared one in `SpecStore`'s root.
-    /// `state` is the widget's button state (defaults overlaid by stored values), bound as `data.state`.
+    /// `state` is the widget's button state (defaults overlaid by stored values), bound as `data.state`;
+    /// `parameters` are the variant's settings, bound as `param`.
     public static func run(script: String, timeout: TimeInterval, storeDirectory: URL? = nil,
-                           state: [String: JSONValue]? = nil) -> Result<JSONValue, Error> {
+                           state: [String: JSONValue]? = nil,
+                           parameters: [String: JSONValue] = [:]) -> Result<JSONValue, Error> {
         let js = JSContext()!
         ScriptEngine.limitExecutionTime(of: js, limit: timeout)
         var exception: String?
@@ -32,6 +34,10 @@ public enum ScriptSource {
         if let state, let encoded = try? JSONEncoder().encode(state),
            let object = try? JSONSerialization.jsonObject(with: encoded) {
             arg["state"] = object
+        }
+        if !parameters.isEmpty, let encoded = try? JSONEncoder().encode(parameters),
+           let object = try? JSONSerialization.jsonObject(with: encoded) {
+            arg["param"] = object
         }
         js.setObject(arg, forKeyedSubscript: "__arg" as NSString)
         js.evaluateScript("const data = __arg;")

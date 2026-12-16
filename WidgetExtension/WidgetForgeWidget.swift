@@ -6,6 +6,8 @@ import WidgetKit
 
 // MARK: - Configuration: which generated widget this instance shows
 
+/// A widget or one of its variants ("Weather · Kraków"). The id is the widget's or the
+/// variant's UUID, so widgets placed before variants existed keep working.
 struct WidgetSpecEntity: AppEntity {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Widget"
     static let defaultQuery = WidgetSpecQuery()
@@ -15,24 +17,24 @@ struct WidgetSpecEntity: AppEntity {
 
     var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
 
-    init(_ doc: WidgetDocument) {
-        id = doc.id
-        name = doc.spec.name
+    init(_ instance: WidgetInstance) {
+        id = instance.id
+        name = instance.displayName
     }
 }
 
 struct WidgetSpecQuery: EntityQuery {
     func entities(for identifiers: [UUID]) async throws -> [WidgetSpecEntity] {
         let store = SpecStore()
-        return identifiers.compactMap { store.load($0) }.map(WidgetSpecEntity.init)
+        return identifiers.compactMap { store.instance($0) }.map(WidgetSpecEntity.init)
     }
 
     func suggestedEntities() async throws -> [WidgetSpecEntity] {
-        SpecStore().list().map(WidgetSpecEntity.init)
+        SpecStore().instances().map(WidgetSpecEntity.init)
     }
 
     func defaultResult() async -> WidgetSpecEntity? {
-        SpecStore().list().first.map(WidgetSpecEntity.init)
+        SpecStore().list().first.map { WidgetSpecEntity(WidgetInstance(document: $0)) }
     }
 }
 
@@ -119,6 +121,8 @@ struct SpecEntry: TimelineEntry {
     let date: Date
     let document: WidgetDocument?
     let context: DataContext
+    /// The widget's or variant's id: buttons change that instance's state.
+    var instanceID: UUID?
     /// In the widget gallery: show what WidgetForge does, not one of the user's widgets.
     var isGalleryPreview = false
 
@@ -151,12 +155,17 @@ struct SpecProvider: AppIntentTimelineProvider {
         let store = SpecStore()
         // Lets the app notice when this process outlived a rebuild and runs old code.
         if let launched = BuildStamp.launched { store.saveExtensionStatus(ExtensionStatus(executableModified: launched)) }
-        let doc = widgetID.flatMap { store.load($0) } ?? fallback(store)
-        guard let doc else { return SpecEntry(date: .now, document: nil, context: .empty) }
+        let instance = widgetID.flatMap { store.instance($0) } ?? fallback(store).map { WidgetInstance(document: $0) }
+        guard let instance else { return SpecEntry(date: .now, document: nil, context: .empty) }
+        let doc = instance.document
+        // Cache, state and refresh requests belong to the widget or variant on this desktop slot.
+        let id = instance.id
 
-        // Command sources only run in the app; it leaves their latest output for us.
-        let commandResults = store.loadCommandResults(doc.id)
-        let urlCache = store.loadCache(doc.id)
+        // Command sources only run in the app; it leaves their latest output for us. A variant
+        // runs only the commands that read its parameters and shares the others' output.
+        var commandResults = store.loadCommandResults(id)
+        if instance.isVariant { commandResults = commandResults?.merged(withFallback: store.loadCommandResults(doc.id)) ?? store.loadCommandResults(doc.id) }
+        let urlCache = store.loadCache(id)
         let cached = commandResults?.merged(withFallback: urlCache) ?? urlCache
         // Extensions have a tight time budget; keep requests short and fall back to cache.
         let resolver = DataResolver(timeout: 8)
@@ -171,25 +180,26 @@ struct SpecProvider: AppIntentTimelineProvider {
             guard let oldestFetch else { return false }
             return Date().timeIntervalSince(oldestFetch) < maxAge && doc.spec.dataSources.allSatisfy { c.values[$0.id] != nil }
         } ?? false
-        let refreshRequested = store.consumeRefreshRequest(doc.id)
+        let refreshRequested = store.consumeRefreshRequest(id)
         if fetch, refreshRequested || !fresh, !doc.spec.dataSources.isEmpty || hasImages(doc.spec) {
-            ctx = await resolver.resolve(doc.spec, storedState: store.loadState(doc.id)).merged(withFallback: cached)
-            store.saveCache(ctx, for: doc.id)
+            ctx = await resolver.resolve(doc.spec, storedState: store.loadState(id), parameters: instance.parameterValues)
+                .merged(withFallback: cached)
+            store.saveCache(ctx, for: id)
         } else if fetch, doc.spec.dataSources.contains(where: { $0.isScript }) {
             // Data is fresh; re-run the script sources so a button click's new state shows.
-            ctx = await resolver.rerunScripts(doc.spec, context: store.contextWithState(ctx, for: doc))
-            store.saveCache(ctx, for: doc.id)
+            ctx = await resolver.rerunScripts(doc.spec, context: store.context(ctx, for: instance))
+            store.saveCache(ctx, for: id)
         }
-        ctx = store.contextWithState(ctx, for: doc)
+        ctx = store.context(ctx, for: instance)
         // A script turns the data into layouts on every refresh.
-        guard doc.spec.hasScript else { return SpecEntry(date: .now, document: doc, context: ctx) }
+        guard doc.spec.hasScript else { return SpecEntry(date: .now, document: doc, context: ctx, instanceID: id) }
         let rendered = await resolver.render(doc.spec, context: ctx)
         if let error = rendered.context.errors[ScriptEngine.errorKey] {
             log.error("Script failed for \(doc.spec.name, privacy: .public): \(error, privacy: .public)")
         }
         var shown = doc
         shown.spec = rendered.spec
-        return SpecEntry(date: .now, document: shown, context: rendered.context)
+        return SpecEntry(date: .now, document: shown, context: rendered.context, instanceID: id)
     }
 
     private static func hasImages(_ spec: WidgetSpec) -> Bool {
@@ -210,7 +220,7 @@ struct SelectLiveWidgetIntent: WidgetConfigurationIntent {
 
 struct LiveWidgetOptions: DynamicOptionsProvider {
     func results() async throws -> [WidgetSpecEntity] {
-        SpecStore().list().filter { $0.spec.effectiveLiveSeconds != nil }.map(WidgetSpecEntity.init)
+        SpecStore().instances().filter { $0.spec.effectiveLiveSeconds != nil }.map(WidgetSpecEntity.init)
     }
 }
 
@@ -268,7 +278,7 @@ struct SpecWidgetView: View {
         } else if let doc = entry.document, let layout = doc.spec.layout(for: kind) {
             SpecContentView(layout: layout, context: entry.context)
                 .environment(\.specActionButton, SpecActionButtonMaker { action, label in
-                    AnyView(Button(intent: WidgetActionIntent(widgetID: doc.id, action: action)) { label }.buttonStyle(.plain))
+                    AnyView(Button(intent: WidgetActionIntent(widgetID: entry.instanceID ?? doc.id, action: action)) { label }.buttonStyle(.plain))
                 })
                 .containerBackground(for: .widget) { SpecBackgroundView(doc.spec.background, context: entry.context) }
         } else if let doc = entry.document, let problem {

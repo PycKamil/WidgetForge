@@ -169,7 +169,8 @@ private let engine = TemplateEngine(context: sampleContext, locale: Locale(ident
         let tools = try await call(server, "tools/list")
         let names = ((tools["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
         #expect(Set(names) == ["get_design_guide", "list_widgets", "get_widget", "create_widget", "update_widget",
-                               "preview_widget", "sample_data_source", "list_secrets", "delete_widget"])
+                               "preview_widget", "sample_data_source", "list_secrets", "delete_widget",
+                               "save_variant", "delete_variant"])
         // Notifications get no reply.
         let note = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "method": "notifications/initialized"])
         #expect(await server.handle(note) == nil)
@@ -1109,5 +1110,167 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
             let overflows = await MainActor.run { LayoutCheck.overflows(in: output.spec, context: output.context) }
             #expect(overflows.isEmpty, "\(url.lastPathComponent): \(overflows.joined(separator: "; "))")
         }
+    }
+}
+
+
+@Suite struct ParameterTests {
+    let weather = WidgetSpec(
+        name: "Weather",
+        dataSources: [DataSource(id: "w", url: "https://api.example.com/w?q={{param.city}}&u={{param.units}}")],
+        layouts: [Layout(family: .small, root: "t", nodes: [Node(id: "t", kind: .text, text: "{{param.city}}: {{w.temp}}")])],
+        parameters: [
+            WidgetParameter(id: "city", title: "City", type: .text, defaultValue: .string("London")),
+            WidgetParameter(id: "units", type: .choice, defaultValue: .string("metric"), options: ["metric", "imperial"]),
+            WidgetParameter(id: "days", type: .number, defaultValue: .number(3)),
+            WidgetParameter(id: "alerts", type: .toggle),
+        ]
+    )
+
+    func tempStore() -> (SpecStore, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        return (SpecStore(root: dir), dir)
+    }
+
+    @Test func fillsDefaultsAndCoercesValues() {
+        #expect(weather.parameterValues() == ["city": .string("London"), "units": .string("metric"),
+                                             "days": .number(3), "alerts": .bool(false)])
+        let set = weather.parameterValues(["city": .string("Kraków"), "units": .string("kelvin"),
+                                           "days": .string("5"), "alerts": .string("yes"), "unknown": .number(1)])
+        // An option that isn't offered falls back to the default; strings convert to numbers and booleans.
+        #expect(set == ["city": .string("Kraków"), "units": .string("metric"), "days": .number(5), "alerts": .bool(true)])
+    }
+
+    @Test func roundTripsAndValidates() throws {
+        let data = try JSONEncoder().encode(weather)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""default":"London""#))
+        #expect(try JSONDecoder().decode(WidgetSpec.self, from: data) == weather)
+        // Specs without parameters don't mention them.
+        #expect(!String(decoding: try JSONEncoder().encode(WidgetSpec(name: "x", layouts: [])), as: UTF8.self).contains("parameters"))
+
+        #expect(WidgetParameter(id: "2fast").problem != nil)
+        #expect(WidgetParameter(id: "pick", type: .choice).problem?.contains("options") == true)
+        var bad = weather
+        bad.parameters.append(WidgetParameter(id: "city"))
+        #expect(WidgetMCPServer.structuralProblem(bad)?.contains("unique") == true)
+        bad = weather
+        bad.dataSources.append(DataSource(id: "param", url: "https://x.example"))
+        #expect(WidgetMCPServer.structuralProblem(bad)?.contains("reserved") == true)
+    }
+
+    @Test func reportsUndeclaredParametersInSources() {
+        var spec = weather
+        spec.dataSources = [DataSource(id: "a", url: "https://x.example/{{param.zip}}"),
+                            DataSource(id: "b", command: "echo {{param.city}}")]
+        let problems = SpecDiagnostics(spec: spec, context: DataContext()).problems
+        #expect(problems.contains { $0.contains("no parameter 'zip'") })
+        #expect(problems.contains { $0.contains("$WF_PARAM_<ID>") })
+    }
+
+    @Test func substitutesIntoURLsEncoded() {
+        let values: [String: JSONValue] = ["city": .string("New York & co/1"), "n": .number(2)]
+        #expect(ParameterPlaceholders.substitute("https://x/?q={{param.city}}&n={{ param.n }}&k={{secret:K}}",
+                                                 values: values, percentEncode: true)
+            == "https://x/?q=New%20York%20%26%20co%2F1&n=2&k={{secret:K}}")
+        #expect(ParameterPlaceholders.substitute("{{param.city}}", values: values) == "New York & co/1")
+        #expect(ParameterPlaceholders.names(in: "{{param.a}} {{b.c}} {{ param.d }}") == ["a", "d"])
+    }
+
+    @Test func requestsUseTheVariantsValues() async throws {
+        let token = UUID().uuidString
+        let session = StubURLProtocol.session(token) { _ in (200, [:], Data(#"{"temp":21}"#.utf8)) }
+        let resolver = DataResolver(session: session, timeout: 5)
+        let ctx = await resolver.resolve(weather, parameters: ["city": .string("Kraków")])
+        let url = try #require(StubURLProtocol.requests(token).first?.url?.absoluteString)
+        #expect(url == "https://api.example.com/w?q=Krak%C3%B3w&u=metric")
+        #expect(TemplateEngine(context: ctx).render("{{param.city}}: {{w.temp}}") == "Kraków: 21")
+        #expect(SpecDiagnostics(spec: weather, context: ctx).isClean)
+    }
+
+    @Test func scriptsAndCommandsGetParameters() async throws {
+        let script = DataSource(id: "s", script: "function load({ param }) { return { shout: param.city.toUpperCase() } }")
+        let command = DataSource(id: "c", command: #"printf '"%s"' "$WF_PARAM_CITY""#)
+        let spec = WidgetSpec(name: "x", dataSources: [script, command], layouts: [],
+                              parameters: [WidgetParameter(id: "city", defaultValue: .string("Paris"))])
+        let resolver = DataResolver(runCommand: { cmd, env in await CommandRunner(timeout: 10).run(cmd, environment: env) })
+        let ctx = await resolver.resolve(spec, parameters: ["city": .string("Kraków")])
+        #expect(TemplateEngine(context: ctx).render("{{s.shout}} {{c}}") == "KRAKÓW Kraków")
+        #expect(command.readsParameters && !DataSource(id: "d", command: "date").readsParameters)
+        // A render script sees them as data.param.
+        let out = ScriptEngine.apply(WidgetSpec(name: "x", layouts: [], script: "function render({ data }) { return <text>{data.param.city}</text> }"),
+                                     context: ctx)
+        #expect(out.spec.layouts.first?.nodes.contains { $0.text == "Kraków" } == true)
+    }
+
+    @Test func variantsKeepTheirOwnStateAndData() throws {
+        let (store, dir) = tempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var spec = weather
+        spec.state = ["n": .number(0)]
+        let krakow = WidgetVariant(name: "Kraków", values: ["city": .string("Kraków")])
+        let doc = WidgetDocument(prompts: [], spec: spec, variants: [krakow])
+        try store.save(doc)
+
+        let instance = try #require(store.instance(krakow.id))
+        #expect(instance.displayName == "Weather · Kraków" && instance.parameterValues["city"] == .string("Kraków"))
+        #expect(store.instance(doc.id)?.isVariant == false)
+        #expect(store.instances().map(\.displayName) == ["Weather", "Weather · Kraków"])
+
+        // A click on the variant's button changes only the variant's state.
+        store.perform(NodeAction(type: .increment, key: "n"), for: krakow.id)
+        #expect(store.loadState(krakow.id) == ["n": .number(1)])
+        #expect(store.loadState(doc.id).isEmpty)
+        #expect(store.context(DataContext(), for: instance).parameters?["city"] == .string("Kraków"))
+
+        store.saveCache(DataContext(values: ["w": .number(1)]), for: krakow.id)
+        // A new design makes every variant refetch.
+        var updated = doc
+        updated.spec.summary = "changed"
+        try store.save(updated)
+        #expect(store.consumeRefreshRequest(krakow.id))
+
+        store.delete(doc.id)
+        #expect(store.loadCache(krakow.id) == nil && store.loadState(krakow.id).isEmpty)
+    }
+
+    @Test func decodesDocumentsSavedBeforeVariants() throws {
+        let json = #"{"id":"D10FEC31-820F-4610-BA36-3A573399B18C","createdAt":0,"updatedAt":0,"prompts":[],"spec":{"name":"Old","layouts":[]}}"#
+        let doc = try JSONDecoder().decode(WidgetDocument.self, from: Data(json.utf8))
+        #expect(doc.variants.isEmpty)
+        #expect(!String(decoding: try JSONEncoder().encode(doc), as: UTF8.self).contains("variants"))
+    }
+
+    @Test func aiClientsManageVariants() async throws {
+        let (store, dir) = tempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let server = WidgetMCPServer(store: store)
+        let mcp = MCPTests()
+        func tool(_ name: String, _ args: [String: Any]) async throws -> String {
+            mcp.toolText(try await mcp.call(server, "tools/call", ["name": name, "arguments": args]))
+        }
+        var spec = weather
+        spec.dataSources = []
+        let doc = WidgetDocument(prompts: [], spec: spec)
+        try store.save(doc)
+
+        let saved = try await tool("save_variant", ["id": doc.id.uuidString, "name": "Kraków", "values": ["city": "Kraków", "days": 7]])
+        #expect(saved.contains("Weather · Kraków"))
+        let variant = try #require(store.load(doc.id)?.variants.first)
+        #expect(variant.values == ["city": .string("Kraków"), "days": .number(7)])
+
+        // Renaming by id keeps the variant; unknown parameters and options are refused.
+        _ = try await tool("save_variant", ["id": doc.id.uuidString, "variantId": variant.id.uuidString, "name": "Cracow", "values": ["city": "Kraków"]])
+        #expect(store.load(doc.id)?.variants.map(\.name) == ["Cracow"])
+        #expect(try await tool("save_variant", ["id": doc.id.uuidString, "name": "X", "values": ["zip": "1"]]).contains("no parameter 'zip'"))
+        #expect(try await tool("save_variant", ["id": doc.id.uuidString, "name": "X", "values": ["units": "kelvin"]]).contains("must be one of"))
+        #expect(try await tool("save_variant", ["id": doc.id.uuidString, "name": "cracow"]).contains("already has a variant"))
+
+        #expect(try await tool("get_widget", ["id": doc.id.uuidString]).contains("Cracow"))
+        #expect(try await tool("list_widgets", [:]).contains(variant.id.uuidString))
+        let preview = try await tool("preview_widget", ["id": doc.id.uuidString, "variant": "cracow", "family": "small"])
+        #expect(preview.contains("Small"))
+
+        #expect(try await tool("delete_variant", ["id": doc.id.uuidString, "variantId": "Cracow"]).contains("Deleted variant"))
+        #expect(store.load(doc.id)?.variants.isEmpty == true)
     }
 }

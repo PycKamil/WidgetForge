@@ -17,21 +17,27 @@ public struct CommandRunner: Sendable {
         self.maxOutputBytes = maxOutputBytes
     }
 
-    public func run(_ command: String) async -> Result<JSONValue, Error> {
+    /// `environment` is added to the app's environment: a variant's parameters arrive as
+    /// `WF_PARAM_<ID>` variables, never spliced into the command text, so a value can't run
+    /// code and the approved command stays the exact one that runs.
+    public func run(_ command: String, environment: [String: String] = [:]) async -> Result<JSONValue, Error> {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: self.runSync(command))
+                continuation.resume(returning: self.runSync(command, environment: environment))
             }
         }
     }
 
-    private func runSync(_ command: String) -> Result<JSONValue, Error> {
+    private func runSync(_ command: String, environment: [String: String]) -> Result<JSONValue, Error> {
         let started = Date()
         log.info("run: \(command, privacy: .public)")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         // A login shell picks up the user's PATH from .zprofile; apps launched from Finder get a minimal one.
         process.arguments = ["-lc", command]
+        if !environment.isEmpty {
+            process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
+        }
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         let stdout = Pipe(), stderr = Pipe()
         process.standardOutput = stdout
