@@ -17,3 +17,6 @@ xcuserdata/
 Config/Local.xcconfig
 .claude/settings.local.json
 .DS_Store
+
+# Release builds (scripts/release.sh)
+/build/

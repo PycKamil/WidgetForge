@@ -20,7 +20,7 @@ AI client ── MCP (create_widget, update_widget, preview_widget…) ──▶
 
 ## Install
 
-Download `WidgetForge-0.2.0.zip` from the [latest release](https://github.com/PycKamil/WidgetForge/releases/latest), unzip it, and move `WidgetForge.app` to Applications. It's signed with Developer ID and notarized by Apple, so it opens without Gatekeeper warnings. Requires macOS 14 or later.
+Download `WidgetForge-0.3.0.zip` from the [latest release](https://github.com/PycKamil/WidgetForge/releases/latest), unzip it, and move `WidgetForge.app` to Applications. It's signed with Developer ID and notarized by Apple, so it opens without Gatekeeper warnings. Requires macOS 14 or later.
 
 Open the app once, then connect your AI client ([Connecting an AI](#connecting-an-ai)) and add the widget from the desktop: right-click → Edit Widgets → WidgetForge.
 
