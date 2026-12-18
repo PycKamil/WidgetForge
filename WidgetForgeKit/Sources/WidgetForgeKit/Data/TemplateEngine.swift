@@ -33,6 +33,7 @@ public struct TemplateEngine: Sendable {
     }
 
     private static let binding = try! NSRegularExpression(pattern: #"\{\{\s*(.+?)\s*\}\}"#)
+    private static let itemLimit = 100
 
     /// Render a template string, replacing every binding.
     public func render(_ template: String?) -> String {
@@ -69,6 +70,24 @@ public struct TemplateEngine: Sendable {
             if case .array(let pair) = item { return pair.last?.doubleValue }
             return nil
         }
+    }
+
+    /// Items of a `list` node: the array `template` resolves to, capped so a runaway payload
+    /// cannot stall the renderer. A single value counts as one item.
+    public func items(_ template: String?) -> [JSONValue] {
+        guard let template, !template.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
+        guard let value = rawValue(template) else { return [] }
+        if case .array(let list) = value { return Array(list.prefix(Self.itemLimit)) }
+        return [value]
+    }
+
+    /// A copy of the engine with `item` and `index` bound, for one repetition of a `list`
+    /// node's children.
+    public func rebinding(item: JSONValue, index: Int) -> TemplateEngine {
+        var context = context
+        context.values["item"] = item
+        context.values["index"] = .number(Double(index))
+        return TemplateEngine(context: context, locale: locale)
     }
 
     /// Raw value of a single binding (no filters), used for dates.

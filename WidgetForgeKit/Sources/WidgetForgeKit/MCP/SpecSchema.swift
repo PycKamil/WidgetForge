@@ -25,7 +25,8 @@ public enum SpecSchema {
       "properties": {
         "id": {"type": "string"},
         "kind": {"type": "string", "enum": \(enumList(Node.Kind.self))},
-        "children": {"type": "array", "items": {"type": "string"}, "description": "Child node ids (stacks, link and button only)."},
+        "children": {"type": "array", "items": {"type": "string"}, "description": "Child node ids (stacks, list, link and button)."},
+        "each": {"type": "string", "description": "list only: binding resolving to an array of objects or strings; children render once per item with `item` and `index` (0-based) bound."},
         "text": {"type": "string", "description": "Text template; label for gauge/progress; date source for date nodes."},
         "symbol": {"type": "string", "description": "SF Symbol name (template) for symbol nodes."},
         "url": {"type": "string", "description": "Image URL for image nodes, destination for link nodes."},

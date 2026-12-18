@@ -287,7 +287,7 @@ public struct Layout: Codable, Hashable, Sendable {
 
 public struct Node: Codable, Hashable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
-        case vstack, hstack, zstack, spacer, divider
+        case vstack, hstack, zstack, spacer, divider, list
         case text, symbol, image, gauge, progress, chart, date, link
         case shape, path
         case button
@@ -308,6 +308,9 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var kind: Kind
     public var children: [String]
+    /// Binding resolving to an array, for `list`: its children render once per item with
+    /// `item` and `index` bound. At most 100 items render.
+    public var each: String?
     /// Text content (template). For `date`: `now`, ISO-8601, or epoch seconds/ms (template).
     public var text: String?
     /// SF Symbol name (template), for `symbol`.
@@ -373,7 +376,7 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
     public var action: NodeAction?
 
     public init(
-        id: String, kind: Kind, children: [String] = [], text: String? = nil, symbol: String? = nil,
+        id: String, kind: Kind, children: [String] = [], each: String? = nil, text: String? = nil, symbol: String? = nil,
         url: String? = nil, value: String? = nil, minValue: Double? = nil, maxValue: Double? = nil,
         series: String? = nil, chartStyle: ChartStyle? = nil, dateStyle: DateStyle? = nil,
         font: Font? = nil, fontSize: Double? = nil, weight: Weight? = nil, design: Design? = nil,
@@ -387,7 +390,7 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
         width: Double? = nil, height: Double? = nil, opacity: Double? = nil, rotation: Double? = nil,
         offsetX: Double? = nil, offsetY: Double? = nil, action: NodeAction? = nil
     ) {
-        self.id = id; self.kind = kind; self.children = children; self.text = text
+        self.id = id; self.kind = kind; self.children = children; self.each = each; self.text = text
         self.symbol = symbol; self.url = url; self.value = value; self.minValue = minValue
         self.maxValue = maxValue; self.series = series; self.chartStyle = chartStyle
         self.dateStyle = dateStyle; self.font = font; self.fontSize = fontSize; self.weight = weight
@@ -422,6 +425,7 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
         id = try c.decode(String.self, forKey: .id)
         kind = try c.decode(Kind.self, forKey: .kind)
         children = try c.decodeIfPresent([String].self, forKey: .children) ?? []
+        each = try str(.each)
         text = try str(.text)
         symbol = try str(.symbol)
         url = try str(.url)

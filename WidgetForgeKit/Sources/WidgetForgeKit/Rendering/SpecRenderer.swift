@@ -165,6 +165,14 @@ struct NodeView: View {
             Spacer(minLength: spacing ?? 0)
         case .divider:
             Divider()
+        case .list:
+            let items = engine.items(node.each)
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                let engine = self.engine.rebinding(item: item, index: index)
+                ForEach(node.children, id: \.self) { cid in
+                    NodeView(id: cid, nodes: nodes, engine: engine, depth: depth + 1)
+                }
+            }
         case .text:
             Text(engine.render(node.text))
                 .multilineTextAlignment(node.alignment?.text ?? .leading)

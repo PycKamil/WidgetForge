@@ -602,6 +602,47 @@ private let engine = TemplateEngine(context: sampleContext, locale: Locale(ident
     }
 }
 
+@Suite struct ListTests {
+    @Test func itemsBindItemAndIndex() throws {
+        let engine = TemplateEngine(context: sampleContext, locale: Locale(identifier: "en_US"))
+        let items = engine.items("{{items}}")
+        #expect(items.count == 2)
+        #expect(engine.rebinding(item: items[0], index: 0).render("{{item.title}} · {{index}}") == "First · 0")
+        #expect(engine.rebinding(item: items[1], index: 1).render("{{item.title}}") == "Second")
+        // The rest of the context stays reachable inside the children.
+        #expect(engine.rebinding(item: items[0], index: 0).render("{{price.bitcoin.usd}}") != "")
+        // A non-array resolves to one item; missing or empty resolves to none.
+        #expect(engine.items("{{items.count}}").count == 1)
+        #expect(engine.items("{{missing}}").isEmpty && engine.items(nil).isEmpty)
+        // Kind and `each` survive a decode round-trip.
+        let node = try JSONDecoder().decode(Node.self, from: Data(#"{"id":"l","kind":"list","each":"{{items}}","children":["t"]}"#.utf8))
+        #expect(node.kind == .list && node.each == "{{items}}")
+    }
+
+    @MainActor @Test func listRendersItsChildrenPerItem() throws {
+        func spec(each: String) -> WidgetSpec {
+            WidgetSpec(name: "x", layouts: [Layout(family: .medium, root: "l", nodes: [
+                Node(id: "l", kind: .list, children: ["t"], each: each),
+                Node(id: "t", kind: .text, text: "{{item.title}}"),
+            ])])
+        }
+        let rendered = try #require(PNGRenderer.render(spec: spec(each: "{{items}}"), family: .medium, context: sampleContext))
+        #expect(rendered != PNGRenderer.render(spec: spec(each: "{{missing}}"), family: .medium, context: sampleContext))
+    }
+
+    @Test func listDiagnosticsReportMissingEachAndNoChildren() {
+        let childless = Layout(family: .small, root: "l", nodes: [Node(id: "l", kind: .list, each: "{{items}}")])
+        #expect(SpecDiagnostics(spec: WidgetSpec(name: "x", layouts: [childless]), context: sampleContext)
+            .problems.contains { $0.contains("list 'l' has no children") })
+        let badEach = Layout(family: .small, root: "l", nodes: [
+            Node(id: "l", kind: .list, children: ["t"], each: "{{nope}}"),
+            Node(id: "t", kind: .text, text: "x"),
+        ])
+        #expect(SpecDiagnostics(spec: WidgetSpec(name: "x", layouts: [badEach]), context: sampleContext)
+            .missingBindings == ["nope"])
+    }
+}
+
 @Suite struct ExtensionStatusTests {
     @Test func detectsExtensionRunningAnOlderBuild() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
