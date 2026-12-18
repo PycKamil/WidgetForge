@@ -911,6 +911,35 @@ private let engine = TemplateEngine(context: sampleContext, locale: Locale(ident
         let ctx = await DataResolver().resolve(spec)
         #expect(ctx.errors["s"]?.contains("function load") == true)
     }
+
+    @Test func notifyReachesTheHost() async throws {
+        let storeDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: storeDir) }
+        let script = """
+        function load() {
+          notify("Bitcoin", "crossed $100,000");
+          notify("Solo");
+          notify(42, null);
+          return { ok: true };
+        }
+        """
+        let spec = WidgetSpec(name: "script", dataSources: [DataSource(id: "s", script: script)], layouts: [])
+        final class Notes: @unchecked Sendable { var all: [String] = [] }
+        let notes = Notes()
+        var resolver = DataResolver()
+        resolver.scriptStoreDirectory = storeDir
+        resolver.notifier = { title, body in notes.all.append("\(title)|\(body)") }
+        let ctx = await resolver.resolve(spec)
+        #expect(ctx.errors["s"] == nil)
+        #expect(notes.all == ["Bitcoin|crossed $100,000", "Solo|", "42|"])
+    }
+
+    @Test func notifyWithoutHostIsNoOp() async throws {
+        let spec = WidgetSpec(name: "script", dataSources: [DataSource(id: "s", script: #"function load() { notify("x"); return 1 }"#)], layouts: [])
+        let ctx = await DataResolver().resolve(spec)
+        #expect(ctx.errors["s"] == nil)
+        #expect(ctx.values["s"] == .number(1))
+    }
 }
 
 /// Answers requests from a canned handler and records them, so secret tests never touch the network.

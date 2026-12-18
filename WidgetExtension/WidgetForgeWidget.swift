@@ -197,7 +197,7 @@ struct SpecProvider: AppIntentTimelineProvider {
         let urlCache = store.loadCache(id)
         let cached = commandResults?.merged(withFallback: urlCache) ?? urlCache
         // Extensions have a tight time budget; keep requests short and fall back to cache.
-        let resolver = DataResolver(timeout: 8)
+        let resolver = DataResolver(timeout: 8, notifier: WidgetNotifier.system)
         var ctx = cached ?? .empty
         // Clicking a state button reloads the widget too; reuse data that's still fresh then,
         // so the click shows instantly. A refresh button asks for new data explicitly.

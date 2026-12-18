@@ -13,15 +13,20 @@ public struct DataResolver: Sendable {
     public var secrets: SecretStore
     /// Where script sources keep `store` values; nil uses the shared App Group store.
     public var scriptStoreDirectory: URL?
+    /// Posts what a script data source requests with `notify(title, body)`. Nil — the CLI and a
+    /// standalone MCP server — makes `notify` a no-op.
+    public var notifier: (@Sendable (String, String) -> Void)?
 
     public init(session: URLSession = .shared, timeout: TimeInterval = 10, maxImageBytes: Int = 2_000_000,
                 secrets: SecretStore = .shared,
-                runCommand: (@Sendable (String, [String: String]) async -> Result<JSONValue, Error>)? = nil) {
+                runCommand: (@Sendable (String, [String: String]) async -> Result<JSONValue, Error>)? = nil,
+                notifier: (@Sendable (String, String) -> Void)? = nil) {
         self.session = session
         self.timeout = timeout
         self.maxImageBytes = maxImageBytes
         self.secrets = secrets
         self.runCommand = runCommand
+        self.notifier = notifier
     }
 
     /// The app's resolver: runs commands the user approved, and reports the rest as pending.
@@ -31,7 +36,7 @@ public struct DataResolver: Sendable {
         DataResolver(secrets: secrets, runCommand: { command, environment in
             guard approvals.isApproved(command) else { return .failure(CommandError.notApproved) }
             return await runner.run(command, environment: environment)
-        })
+        }, notifier: WidgetNotifier.system)
     }
 
     /// `storedState` overlays the spec's initial state (the values buttons have set) before
@@ -104,7 +109,7 @@ public struct DataResolver: Sendable {
                        parameters: [String: JSONValue] = [:]) async -> Result<JSONValue, Error> {
         if source.isScript {
             return ScriptSource.run(script: source.script, timeout: timeout, storeDirectory: scriptStoreDirectory,
-                                    state: state, parameters: parameters)
+                                    state: state, parameters: parameters, notifier: notifier)
         }
         if source.isCommand {
             guard let runCommand else { return .failure(CommandError.unavailable) }

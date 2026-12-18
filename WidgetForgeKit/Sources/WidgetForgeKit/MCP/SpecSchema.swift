@@ -133,7 +133,7 @@ public enum SpecSchema {
               "id": {"type": "string", "description": "Identifier used in bindings, e.g. 'weather' for {{weather.current.temp}}. Letters/digits/underscore."},
               "url": {"type": "string", "description": "HTTPS URL of a JSON API. Prefer keyless APIs; when the API needs a key, write {{secret:NAME}} where it goes (see list_secrets), never the key itself. Give exactly one of url, command or script."},
               "command": {"type": "string", "description": "Shell command run by the WidgetForge app on this Mac (zsh login shell); its stdout, ideally JSON, is the data. Only when the user asks for local data. The user must approve each new command in the app before it runs."},
-              "script": {"type": "string", "description": "JavaScript defining `function load({ now })` that returns JSON. Bridges: fetch(url) (synchronous HTTPS GET), store.get(key)/store.set(key, value) (persistent, shared with the widget extension), now (epoch ms). No approval needed; runs everywhere the resolver runs. Give exactly one of url, command or script."},
+              "script": {"type": "string", "description": "JavaScript defining `function load({ now })` that returns JSON. Bridges: fetch(url) (synchronous HTTPS GET), store.get(key)/store.set(key, value) (persistent, shared with the widget extension), notify(title, body) (posts a macOS notification; the same message replaces itself), now (epoch ms). No approval needed; runs everywhere the resolver runs. Give exactly one of url, command or script."},
               "method": {"type": "string", "enum": ["GET", "POST"]},
               "headers": {
                 "type": "array",

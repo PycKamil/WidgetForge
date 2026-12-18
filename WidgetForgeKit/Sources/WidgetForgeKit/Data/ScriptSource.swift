@@ -3,18 +3,21 @@ import JavaScriptCore
 
 /// Runs a `script` data source: JavaScript defining `load({ now })` that returns JSON.
 ///
-/// The script gets three bridges: `fetch(url)` (synchronous HTTPS GET, body as text),
+/// The script gets four bridges: `fetch(url)` (synchronous HTTPS GET, body as text),
 /// `store.get(key)` / `store.set(key, value)` (persistent key-value storage shared by the
-/// app and the widget extension through the App Group) and `now` (epoch milliseconds).
+/// app and the widget extension through the App Group), `notify(title, body)` (posts a
+/// macOS notification when the resolver's host supplies one) and `now` (epoch ms).
 /// It runs wherever the resolver runs — app, widget extension, MCP, CLI — so, unlike a
 /// `command` source, it needs no approval and refreshes on the desktop too.
 public enum ScriptSource {
     /// `storeDirectory` holds the `store` values; nil uses the shared one in `SpecStore`'s root.
     /// `state` is the widget's button state (defaults overlaid by stored values), bound as `data.state`;
-    /// `parameters` are the variant's settings, bound as `param`.
+    /// `parameters` are the variant's settings, bound as `param`; `notifier` posts what the script
+    /// requests with `notify(title, body)`, and nil makes it a no-op (the CLI, MCP).
     public static func run(script: String, timeout: TimeInterval, storeDirectory: URL? = nil,
                            state: [String: JSONValue]? = nil,
-                           parameters: [String: JSONValue] = [:]) -> Result<JSONValue, Error> {
+                           parameters: [String: JSONValue] = [:],
+                           notifier: (@Sendable (String, String) -> Void)? = nil) -> Result<JSONValue, Error> {
         let js = JSContext()!
         ScriptEngine.limitExecutionTime(of: js, limit: timeout)
         var exception: String?
@@ -24,7 +27,7 @@ public enum ScriptSource {
             exception = (line.map { "line \($0): " } ?? "") + (value.toString() ?? "unknown error")
         }
         js.evaluateScript(prelude)
-        js.setObject(ScriptBridge(timeout: timeout, storeDir: storeDirectory), forKeyedSubscript: "__bridge" as NSString)
+        js.setObject(ScriptBridge(timeout: timeout, storeDir: storeDirectory, notifier: notifier), forKeyedSubscript: "__bridge" as NSString)
         js.evaluateScript(script)
         if let exception { return .failure(ScriptSourceError(message: "Script failed at load: \(exception)")) }
         guard let load = js.objectForKeyedSubscript("load"), load.isObject else {
@@ -62,6 +65,7 @@ public enum ScriptSource {
       get: (key) => __bridge.storeGet(key),
       set: (key, value) => __bridge.storeSet(key, String(value)),
     };
+    const notify = (title, body) => __bridge.notify(title == null ? "" : String(title), body == null ? "" : String(body));
     """
 }
 
@@ -70,19 +74,23 @@ struct ScriptSourceError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// The JavaScript side of a script data source: synchronous HTTPS and shared key-value storage.
+/// The JavaScript side of a script data source: synchronous HTTPS, shared key-value storage
+/// and notifications.
 @objc protocol ScriptBridgeProtocol: JSExport {
     func fetch(_ url: String) -> String?
     func storeGet(_ key: String) -> String?
     func storeSet(_ key: String, _ value: String)
+    func notify(_ title: String, _ body: String)
 }
 
 final class ScriptBridge: NSObject, ScriptBridgeProtocol {
     private let timeout: TimeInterval
     private let storeDir: URL
+    private let notifier: (@Sendable (String, String) -> Void)?
 
-    init(timeout: TimeInterval, storeDir: URL? = nil) {
+    init(timeout: TimeInterval, storeDir: URL? = nil, notifier: (@Sendable (String, String) -> Void)? = nil) {
         self.timeout = timeout
+        self.notifier = notifier
         // Files in the App Group container, not a UserDefaults suite: cfprefsd maps a
         // suite to the container differently per sandbox state, while both processes
         // resolve SpecStore's root through the same entitlement.
@@ -113,6 +121,10 @@ final class ScriptBridge: NSObject, ScriptBridgeProtocol {
     func storeSet(_ key: String, _ value: String) {
         try? FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
         try? value.write(to: storeURL(key), atomically: true, encoding: .utf8)
+    }
+
+    func notify(_ title: String, _ body: String) {
+        notifier?(title, body)
     }
 
     private func storeURL(_ key: String) -> URL {

@@ -103,6 +103,7 @@ A command doesn't have to print JSON. `Examples/claude-usage.json` runs `claude 
 **Script** (`script`, no `url` or `command`): JavaScript that defines `load({ now })` and returns JSON. It can use:
 - `fetch(url)`: a synchronous HTTPS GET that returns the body as text, or `undefined`.
 - `store.get(key)` / `store.set(key, value)`: storage that persists between refreshes and is shared by the app and the widget.
+- `notify(title, body)`: posts a macOS notification, so a widget can alert on its own — a price crossing a threshold, a finished timer. It works from the app and the widget extension; the first call asks macOS for permission, so that first notification may be dropped while you answer — a condition that still holds re-fires on the next refresh. Posting the same message again replaces the earlier notification instead of stacking copies.
 - `now`: the current time in epoch milliseconds.
 
 Use a script source for APIs that need a small computation, or to keep history, such as a sparkline built over time.
@@ -212,7 +213,7 @@ MIT. See [LICENSE](LICENSE).
 - **Secrets:** only in URL sources (`url`, `headers`, `body`), and only in the app and the widget, not the CLI. A `script` source can't use them; for an API that needs a key plus logic, fetch it with a URL source and compute in the widget's `render()` script.
 - **Interactivity:** links, plus buttons that refresh data or change the widget's state (see [Buttons and state](#buttons-and-state)). Buttons run fixed actions through an App Intent. They can't run arbitrary code or open the app on a given screen. Text input isn't possible, because WidgetKit has no text fields.
 - **Command sources:** run only while the WidgetForge app is open. When the app is closed, the desktop widget keeps showing the last output. Each command must be approved in the app first, and has a 90-second limit and a 1 MB output cap.
-- **Script sources and widget scripts:** no imports and no Node or browser APIs. Script sources can only make HTTPS GET requests, and they have a 10-second limit. Widget `render()` scripts can't reach the network and have a 2-second limit.
+- **Script sources and widget scripts:** no imports and no Node or browser APIs. Script sources can only make HTTPS GET requests, and they have a 10-second limit. `notify()` posts from the app and the widget; from the CLI it does nothing. Widget `render()` scripts can't reach the network and have a 2-second limit.
 - **Refresh rate:** limited by WidgetKit's budget, so `refreshMinutes` is clamped to 15 or more. Clocks and countdowns use `date` nodes, which tick without refreshing.
 - **Gauges and progress bars:** drawn with shapes, because `ImageRenderer` can't rasterize the AppKit-backed `Gauge`/`ProgressView`. This keeps the PNG renders, the preview, and the widget identical.
 

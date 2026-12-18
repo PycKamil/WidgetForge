@@ -192,7 +192,9 @@ public enum DesignGuide {
     A data source can also be a `script` (no `url`, no `command`): JavaScript defining \
     `function load({ now })` that returns JSON. The script gets `fetch(url)` (synchronous \
     HTTPS GET, body as text or undefined), `store.get(key)` / `store.set(key, value)` \
-    (persistent key-value storage shared by the app and the widget extension) and `now` \
+    (persistent key-value storage shared by the app and the widget extension), \
+    `notify(title, body)` (posts a macOS notification; use it for thresholds and finished \
+    timers — posting the same message again replaces it instead of stacking) and `now` \
     (epoch milliseconds). Unlike commands it needs no approval and runs everywhere the \
     resolver runs — app, widget extension, MCP, CLI — so it refreshes on the desktop too. \
     Use it for APIs that need a header or a small computation, and for keeping history \
