@@ -19,6 +19,8 @@ cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' project.yml)
 [[ -n "$version" ]] || { echo "MARKETING_VERSION not found in project.yml" >&2; exit 1; }
+build_number=${CURRENT_PROJECT_VERSION:-$(sed -n 's/^ *CURRENT_PROJECT_VERSION: *"\(.*\)"/\1/p' project.yml)}
+[[ "$build_number" == <-> && "$build_number" -gt 0 ]] || { echo "CURRENT_PROJECT_VERSION must be a positive integer" >&2; exit 1; }
 if [[ -n "${RELEASE_TAG:-}" && "$RELEASE_TAG" != "v$version" ]]; then
   echo "Tag $RELEASE_TAG doesn't match MARKETING_VERSION $version in project.yml" >&2
   exit 1
@@ -57,6 +59,7 @@ echo "==> Archiving"
 xcodebuild archive \
   -project WidgetForge.xcodeproj -scheme WidgetForge -configuration Release \
   -destination 'generic/platform=macOS' -archivePath "$archive" \
+  CURRENT_PROJECT_VERSION="$build_number" \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" \
   WF_APP_PROFILE="$app_profile" WF_WIDGET_PROFILE="$widget_profile" \
   -quiet

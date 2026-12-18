@@ -5,3 +5,6 @@ DEVELOPMENT_TEAM = ABCDE12345
 
 // Anything unique to you, e.g. a reversed domain or GitHub username.
 BUNDLE_ID_PREFIX = io.github.yourname.widgetforge
+
+// Generate once with Sparkle's generate_keys tool; the matching private key belongs in CI secrets.
+SPARKLE_PUBLIC_ED_KEY =

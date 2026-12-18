@@ -24,6 +24,8 @@ Download `WidgetForge-0.3.0.zip` from the [latest release](https://github.com/Py
 
 Open the app once, then connect your AI client ([Connecting an AI](#connecting-an-ai)) and add the widget from the desktop: right-click → Edit Widgets → WidgetForge.
 
+WidgetForge checks for app updates with Sparkle. Use **WidgetForge → Check for Updates…** to check manually, or change automatic checking and downloading in Settings → General. Existing installations must install the first Sparkle-enabled release manually; updates after that can install through the app.
+
 ## Layout
 
 | Path | What |
@@ -119,6 +121,8 @@ function load({ now }) {
 
 Unlike commands, script sources need no approval. They run everywhere the data resolver runs: in the widget extension, the app, MCP and the CLI. That means they keep refreshing on the desktop while the app is closed, and they re-run whenever a button changes the widget's state (see [Buttons and state](#buttons-and-state)). Each run has a 10-second limit.
 
+Manage widget notification delivery in **Settings → Notifications**. You can turn notifications or their sound off, check macOS permission, review the 200 most recent notification requests, and remove entries from both WidgetForge's history and Notification Center. The history records requests made by widget scripts; macOS permission settings still determine whether a notification is delivered.
+
 This is separate from the spec's top-level `script` ([Scripts](#scripts)): a script *source* loads data, while the top-level script *draws* the widget from that data.
 
 ### API keys
@@ -203,6 +207,12 @@ Widgets have to be code-signed, but you don't need a paid developer account to b
 Then run the app, connect your AI client (see above), ask it for a widget, and add the widget from the desktop: right-click → Edit Widgets → WidgetForge.
 
 You only need to build from source to change WidgetForge. To just use it, download the signed and notarized app from [Releases](#install).
+
+### Automatic app updates
+
+Sparkle reads the appcast attached to the latest published GitHub release. The tag release workflow builds a monotonically increasing `CFBundleVersion`, signs the update archive with Sparkle's EdDSA key, and attaches both `appcast.xml` and the notarized ZIP to a draft release. Publish the draft to make it available to installed apps. Manual workflow runs still produce build artifacts but do not publish an appcast.
+
+Before the first tagged release with updater support, generate a Sparkle keypair once on a trusted Mac using Sparkle's `generate_keys` tool (`generate_keys -x /secure/path/sparkle-private-key` exports the private key). Put the printed base64 public key in the GitHub repository variable `SPARKLE_PUBLIC_ED_KEY`, and save the exported private key in the Actions secret `SPARKLE_PRIVATE_ED_KEY`. Keep the private key out of the repository. The release workflow needs both values to produce updates. Sparkle verifies update archives with the EdDSA signature as well as the app's Developer ID signature.
 
 ## License
 

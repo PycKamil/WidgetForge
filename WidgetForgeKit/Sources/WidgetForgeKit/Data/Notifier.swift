@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import UserNotifications
 
 /// The notification side of a script data source: `notify(title, body)` posts through
@@ -24,11 +25,19 @@ public enum WidgetNotifier {
     /// that first notification is dropped; a condition that still holds re-fires on the
     /// next refresh and goes through.
     public static func post(title: String, body: String) {
+        let history = NotificationHistoryStore()
+        let preferences = history.preferences()
+        guard preferences.enabled else { return }
+
         requestAuthorizationIfNeeded()
         let content = UNMutableNotificationContent()
         content.title = title
         if !body.isEmpty { content.body = body }
-        let request = UNNotificationRequest(identifier: "wf.notify.\(title)\n\(body)", content: content, trigger: nil)
+        if preferences.soundEnabled { content.sound = .default }
+        let digest = SHA256.hash(data: Data("\(title)\n\(body)".utf8)).map { String(format: "%02x", $0) }.joined()
+        let identifier = "wf.notify.\(digest)"
+        history.record(WidgetNotificationRecord(id: identifier, title: title, body: body))
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 

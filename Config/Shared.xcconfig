@@ -8,4 +8,8 @@ BUNDLE_ID_PREFIX = com.widgetforge
 // Your Apple team ID (Xcode → Settings → Accounts). A free Personal Team works.
 DEVELOPMENT_TEAM =
 
+// Sparkle updates come from the appcast asset on the latest published GitHub release.
+SPARKLE_FEED_URL = https://github.com/PycKamil/WidgetForge/releases/latest/download/appcast.xml
+SPARKLE_PUBLIC_ED_KEY =
+
 #include? "Local.xcconfig"

@@ -1,15 +1,21 @@
 import SwiftUI
 import WidgetForgeKit
+import Sparkle
 
 @main
 struct WidgetForgeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model: AppModel
     @State private var launchAtLogin = LaunchAtLogin.shared
+    private let updaterController: SPUStandardUpdaterController
 
     init() {
         // Before AppModel exists, so a second copy never starts the MCP server or schedulers.
         Self.handOffToRunningInstance()
+        let updater = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+        updaterController = updater
+        let publicKey = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
+        if !publicKey.isEmpty { updater.startUpdater() }
         // AppModel cleans up stale LaunchServices records of other copies in the background.
         _model = State(initialValue: AppModel())
     }
@@ -45,18 +51,24 @@ struct WidgetForgeApp: App {
         .commands {
             SidebarCommands()
             InspectorCommands()
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    updaterController.checkForUpdates(nil)
+                }
+                .disabled(!updaterController.updater.canCheckForUpdates)
+            }
             WidgetCommands(model: model)
         }
 
         Settings {
-            SettingsView()
+            SettingsView(updater: updaterController.updater)
                 .environment(model)
                 .environment(launchAtLogin)
         }
 
         // Stays after the window closes, so command and live widgets keep updating.
         MenuBarExtra("WidgetForge", systemImage: "square.grid.2x2") {
-            StatusMenu()
+            StatusMenu(updaterController: updaterController)
                 .environment(model)
                 .environment(launchAtLogin)
         }
@@ -70,6 +82,7 @@ struct StatusMenu: View {
     @Environment(AppModel.self) private var model
     @Environment(LaunchAtLogin.self) private var launchAtLogin
     @Environment(\.openWindow) private var openWindow
+    let updaterController: SPUStandardUpdaterController
 
     var body: some View {
         @Bindable var launchAtLogin = launchAtLogin
@@ -86,6 +99,10 @@ struct StatusMenu: View {
             model.refreshAllWidgets()
         }
         .disabled(model.documents.isEmpty)
+        Button("Check for Updates…") {
+            updaterController.checkForUpdates(nil)
+        }
+        .disabled(!updaterController.updater.canCheckForUpdates)
         Divider()
         Text(model.mcpEnabled ? "MCP server: \(model.mcpState.menuLabel)" : "MCP server: off")
         Toggle("Launch at Login", isOn: $launchAtLogin.isEnabled)
@@ -199,10 +216,15 @@ struct ContentView: View {
 }
 
 struct SettingsView: View {
+    let updater: SPUUpdater
+
     var body: some View {
         TabView {
-            GeneralSettingsView()
+            GeneralSettingsView(updater: updater)
                 .tabItem { Label("General", systemImage: "gearshape") }
+            NotificationsSettingsView()
+                .frame(width: 620, height: 560)
+                .tabItem { Label("Notifications", systemImage: "bell") }
             SecretsSettingsView()
                 .frame(width: 520, height: 420)
                 .tabItem { Label("Secrets", systemImage: "key") }
@@ -213,11 +235,30 @@ struct SettingsView: View {
 struct GeneralSettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(LaunchAtLogin.self) private var launchAtLogin
+    @State private var updaterSettingsRevision = 0
+    let updater: SPUUpdater
 
     var body: some View {
+        let _ = updaterSettingsRevision
         @Bindable var model = model
         @Bindable var launchAtLogin = launchAtLogin
         Form {
+            Section {
+                Toggle("Check for updates automatically", isOn: Binding(
+                    get: { _ = updaterSettingsRevision; return updater.automaticallyChecksForUpdates },
+                    set: { updater.automaticallyChecksForUpdates = $0; updaterSettingsRevision += 1 }
+                ))
+                Toggle("Download updates automatically", isOn: Binding(
+                    get: { _ = updaterSettingsRevision; return updater.automaticallyDownloadsUpdates },
+                    set: { updater.automaticallyDownloadsUpdates = $0; updaterSettingsRevision += 1 }
+                ))
+                .disabled(!updater.automaticallyChecksForUpdates)
+                Text("Updates are verified with Sparkle’s signature and downloaded from GitHub Releases.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Updates")
+            }
             Section {
                 Toggle("Launch at login", isOn: $launchAtLogin.isEnabled)
                 if launchAtLogin.needsApproval {

@@ -23,6 +23,9 @@ settings:
 packages:
   WidgetForgeKit:
     path: WidgetForgeKit
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.0
 
 targets:
   WidgetForge:
@@ -37,6 +40,8 @@ targets:
     dependencies:
       - package: WidgetForgeKit
         product: WidgetForgeKit
+      - package: Sparkle
+        product: Sparkle
       - target: WidgetForgeWidget
       # stdio MCP bridge for clients that can't speak HTTP (e.g. Claude Desktop).
       - target: widgetforge-mcp

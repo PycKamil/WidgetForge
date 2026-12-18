@@ -11,9 +11,11 @@
 #   ASC_KEY_P8                base64 of an App Store Connect API key file (AuthKey_XXXX.p8, Admin role)
 #   ASC_KEY_ID                that key's ID
 #   ASC_ISSUER_ID             the issuer ID shown above the keys list
+#   SPARKLE_PRIVATE_ED_KEY    exported private key from Sparkle's generate_keys tool
 # Repository variables:
 #   DEVELOPMENT_TEAM          Apple team ID
 #   BUNDLE_ID_PREFIX          the prefix for the app's bundle IDs, as in Config/Local.xcconfig
+#   SPARKLE_PUBLIC_ED_KEY     matching base64 public key from Sparkle's generate_keys tool
 name: Release
 
 on:
@@ -45,11 +47,18 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           DEVELOPMENT_TEAM: ${{ vars.DEVELOPMENT_TEAM }}
           BUNDLE_ID_PREFIX: ${{ vars.BUNDLE_ID_PREFIX }}
+          SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
         run: |
           set -euo pipefail
           for name in P12 P12_PASSWORD ASC_KEY_P8 DEVELOPMENT_TEAM BUNDLE_ID_PREFIX; do
             [ -n "${!name}" ] || { echo "::error::Missing secret or variable for $name (see release.yml)"; exit 1; }
           done
+          if [ -n "$RELEASE_TAG" ]; then
+            [ -n "$SPARKLE_PUBLIC_ED_KEY" ] || { echo "::error::Set the SPARKLE_PUBLIC_ED_KEY repository variable"; exit 1; }
+            [ -n "$SPARKLE_PRIVATE_ED_KEY" ] || { echo "::error::Set the SPARKLE_PRIVATE_ED_KEY repository secret"; exit 1; }
+          fi
 
           # A throwaway keychain holding just the Developer ID certificate.
           keychain="$RUNNER_TEMP/signing.keychain-db"
@@ -69,16 +78,41 @@ jobs:
           echo "$ASC_KEY_P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
           echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
 
-          printf 'DEVELOPMENT_TEAM = %s\nBUNDLE_ID_PREFIX = %s\n' "$DEVELOPMENT_TEAM" "$BUNDLE_ID_PREFIX" > Config/Local.xcconfig
+          printf 'DEVELOPMENT_TEAM = %s\nBUNDLE_ID_PREFIX = %s\nSPARKLE_PUBLIC_ED_KEY = %s\n' \
+            "$DEVELOPMENT_TEAM" "$BUNDLE_ID_PREFIX" "$SPARKLE_PUBLIC_ED_KEY" > Config/Local.xcconfig
 
       - name: Build, sign and notarize
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          CURRENT_PROJECT_VERSION: ${{ github.run_number }}
         run: |
           xcodebuild -version
           scripts/release.sh
+
+      - name: Generate Sparkle appcast
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+          SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ -n "$SPARKLE_PRIVATE_ED_KEY" ]] || { echo "::error::Set the SPARKLE_PRIVATE_ED_KEY repository secret"; exit 1; }
+          [[ -n "$SPARKLE_PUBLIC_ED_KEY" ]] || { echo "::error::Set the SPARKLE_PUBLIC_ED_KEY repository variable"; exit 1; }
+
+          generator=$(find "$HOME/Library/Developer/Xcode/DerivedData" -type f \
+            -path '*/artifacts/sparkle/Sparkle/bin/generate_appcast' -print -quit)
+          [[ -x "$generator" ]] || { echo "::error::Sparkle generate_appcast was not found in Xcode's SwiftPM artifacts"; exit 1; }
+
+          mkdir -p build/sparkle
+          cp build/WidgetForge-*.zip build/sparkle/
+          printf '%s\n' "$SPARKLE_PRIVATE_ED_KEY" | "$generator" \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/PycKamil/WidgetForge/releases/download/$TAG/" \
+            build/sparkle
+          [[ -s build/sparkle/appcast.xml ]] || { echo "::error::Sparkle did not generate appcast.xml"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -94,9 +128,10 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" build/WidgetForge-*.zip --clobber
+            gh release upload "$TAG" build/WidgetForge-*.zip build/sparkle/appcast.xml --clobber
           else
-            gh release create "$TAG" build/WidgetForge-*.zip --draft --title "WidgetForge ${TAG#v}" --generate-notes
+            gh release create "$TAG" build/WidgetForge-*.zip build/sparkle/appcast.xml \
+              --draft --title "WidgetForge ${TAG#v}" --generate-notes
           fi
 
       - name: Clean up signing
