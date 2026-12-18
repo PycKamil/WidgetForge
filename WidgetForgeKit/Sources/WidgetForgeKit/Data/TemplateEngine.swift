@@ -7,15 +7,50 @@ public struct DataContext: Codable, Hashable, Sendable {
     public var images: [String: Data]
     public var errors: [String: String]
     public var fetchedAt: Date
+    /// Per-source refresh history. This survives failed refreshes and is shared with the widget extension.
+    public var sourceHealth: [String: DataSourceHealth]
 
-    public init(values: [String: JSONValue] = [:], images: [String: Data] = [:], errors: [String: String] = [:], fetchedAt: Date = Date()) {
+    public init(values: [String: JSONValue] = [:], images: [String: Data] = [:], errors: [String: String] = [:], fetchedAt: Date = Date(), sourceHealth: [String: DataSourceHealth] = [:]) {
         self.values = values
         self.images = images
         self.errors = errors
         self.fetchedAt = fetchedAt
+        self.sourceHealth = sourceHealth
+    }
+
+    private enum CodingKeys: String, CodingKey { case values, images, errors, fetchedAt, sourceHealth }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        values = try c.decodeIfPresent([String: JSONValue].self, forKey: .values) ?? [:]
+        images = try c.decodeIfPresent([String: Data].self, forKey: .images) ?? [:]
+        errors = try c.decodeIfPresent([String: String].self, forKey: .errors) ?? [:]
+        fetchedAt = try c.decodeIfPresent(Date.self, forKey: .fetchedAt) ?? .distantPast
+        sourceHealth = try c.decodeIfPresent([String: DataSourceHealth].self, forKey: .sourceHealth) ?? [:]
     }
 
     public static let empty = DataContext()
+}
+
+/// Refresh timestamps and the most recent error for one data source.
+public struct DataSourceHealth: Codable, Hashable, Sendable {
+    public var lastSuccessAt: Date?
+    public var lastError: String?
+    public var lastErrorAt: Date?
+
+    public init(lastSuccessAt: Date? = nil, lastError: String? = nil, lastErrorAt: Date? = nil) {
+        self.lastSuccessAt = lastSuccessAt
+        self.lastError = lastError
+        self.lastErrorAt = lastErrorAt
+    }
+
+    func merged(with fallback: DataSourceHealth?) -> DataSourceHealth {
+        guard let fallback else { return self }
+        let success = [lastSuccessAt, fallback.lastSuccessAt].compactMap { $0 }.max()
+        let errorDate = [lastErrorAt, fallback.lastErrorAt].compactMap { $0 }.max()
+        let error = lastErrorAt == errorDate ? lastError : fallback.lastError
+        return DataSourceHealth(lastSuccessAt: success, lastError: error, lastErrorAt: errorDate)
+    }
 }
 
 /// Resolves `{{source.path | filter:arg}}` bindings against a `DataContext`.

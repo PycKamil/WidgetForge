@@ -507,10 +507,11 @@ struct AppearanceStyle: ViewModifier {
 // MARK: - Inspector
 
 enum InspectorTab: String, CaseIterable, Identifiable {
-    case versions, details, json
+    case health, versions, details, json
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .health: "Health"
         case .versions: "Versions"
         case .details: "Details"
         case .json: "JSON"
@@ -538,6 +539,8 @@ struct InspectorView: View {
 
             Group {
                 switch tab {
+                case .health:
+                    HealthPane(document: document, context: model.editorOutput?.context)
                 case .versions:
                     VersionsList(document: document, previewVersion: $model.previewVersion) { version in
                         withAnimation(.snappy) { model.restore(version, in: document.id) }
@@ -550,6 +553,112 @@ struct InspectorView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+/// Per-source refresh status for the widget instance currently shown on the canvas.
+struct HealthPane: View {
+    let document: WidgetDocument
+    let context: DataContext?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Data source health")
+                    .font(.headline)
+                Spacer()
+                Button {
+                    NotificationCenter.default.post(name: .reloadWidgetData, object: nil)
+                } label: {
+                    Label("Retry", systemImage: "arrow.clockwise")
+                }
+                .controlSize(.small)
+                .disabled(document.spec.dataSources.isEmpty)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            if document.spec.dataSources.isEmpty {
+                ContentUnavailableView("No Data Sources", systemImage: "tray", description: Text("This widget does not fetch external or local data."))
+            } else {
+                List {
+                    ForEach(document.spec.dataSources) { source in
+                        SourceHealthRow(source: source, health: context?.sourceHealth[source.id], hasCachedValue: context?.values[source.id] != nil)
+                    }
+                }
+                .listStyle(.inset)
+                .scrollContentBackground(.hidden)
+            }
+        }
+    }
+}
+
+private struct SourceHealthRow: View {
+    let source: DataSource
+    let health: DataSourceHealth?
+    let hasCachedValue: Bool
+
+    private var isFailed: Bool {
+        guard let errorAt = health?.lastErrorAt else { return false }
+        guard let successAt = health?.lastSuccessAt else { return true }
+        return errorAt > successAt
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Label(source.id, systemImage: source.isCommand ? "terminal" : (source.isScript ? "curlybraces" : "network"))
+                    .font(.callout.weight(.medium))
+                Spacer(minLength: 4)
+                Label(status, systemImage: statusIcon)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(isFailed ? .red : (health?.lastSuccessAt == nil ? .secondary : .green))
+            }
+
+            if let successAt = health?.lastSuccessAt {
+                LabeledContent("Last success") {
+                    Text(successAt, format: .dateTime.month(.abbreviated).day().hour().minute())
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("Cached data") {
+                    Text(hasCachedValue ? successAt.formatted(.relative(presentation: .named)) : "No cached value")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("No successful refresh yet")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let error = health?.lastError, let errorAt = health?.lastErrorAt {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isFailed ? "Latest refresh failed" : "Previous error")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(isFailed ? .red : .secondary)
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    Text(errorAt, format: .relative(presentation: .named))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .padding(.vertical, 5)
+    }
+
+    private var status: String {
+        if isFailed { return hasCachedValue ? "Using cached data" : "Failed" }
+        if health?.lastSuccessAt != nil { return "Healthy" }
+        return "Not refreshed"
+    }
+
+    private var statusIcon: String {
+        if isFailed { return hasCachedValue ? "clock.arrow.circlepath" : "exclamationmark.triangle.fill" }
+        return health?.lastSuccessAt == nil ? "minus.circle" : "checkmark.circle.fill"
     }
 }
 

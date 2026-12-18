@@ -441,16 +441,21 @@ final class AppModel {
         let ids = Set(instance.ownCommandSources(in: doc.spec.dataSources).map(\.id))
         guard !ids.isEmpty else { return }
         let fresh = ctx.values.filter { ids.contains($0.key) }
-        guard !fresh.isEmpty else {
-            log.error("no values resolved for \(doc.spec.name, privacy: .public): \(ctx.errors, privacy: .public)")
-            return
-        }
         if !ctx.errors.isEmpty {
             log.warning("errors for \(doc.spec.name, privacy: .public): \(ctx.errors, privacy: .public)")
         }
-        var values = store.loadCommandResults(instance.id)?.values ?? [:]
-        values.merge(fresh) { _, new in new }
-        store.saveCommandResults(values.filter { ids.contains($0.key) }, for: instance.id)
+        var saved = ctx.merged(withFallback: store.loadCommandResults(instance.id))
+        saved.values = saved.values.filter { ids.contains($0.key) }
+        saved.sourceHealth = saved.sourceHealth.filter { ids.contains($0.key) }
+        saved.errors = ctx.errors.filter { ids.contains($0.key) }
+        saved.fetchedAt = Date()
+        // A failed command keeps its last good value while the failure timestamp is recorded.
+        saved.values.merge(fresh) { _, new in new }
+        store.saveCommandResults(saved, for: instance.id)
+        if fresh.isEmpty {
+            log.error("no values resolved for \(doc.spec.name, privacy: .public): \(ctx.errors, privacy: .public)")
+            return
+        }
         if doc.spec.effectiveLiveSeconds != nil {
             // WidgetKit's budget would throttle a reload every second, so ask chronod directly,
             // and only for the live kind so the other widgets on the desktop don't redraw too.

@@ -155,6 +155,13 @@ public struct SpecStore: Sendable {
         try? Self.encoder.encode(ctx).write(to: commandsURL(id), options: .atomic)
     }
 
+    /// Saves command output together with source health. Kept apart from the general cache so
+    /// the app and widget extension never overwrite each other's data.
+    public func saveCommandResults(_ context: DataContext, for id: UUID) {
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try? Self.encoder.encode(context).write(to: commandsURL(id), options: .atomic)
+    }
+
     public func loadCommandResults(_ id: UUID) -> DataContext? {
         try? Self.decoder.decode(DataContext.self, from: Data(contentsOf: commandsURL(id)))
     }
@@ -213,6 +220,9 @@ public extension DataContext {
         var out = self
         for (id, value) in cached.values where out.values[id] == nil { out.values[id] = value }
         for (url, data) in cached.images where out.images[url] == nil { out.images[url] = data }
+        for (id, health) in cached.sourceHealth {
+            out.sourceHealth[id] = out.sourceHealth[id]?.merged(with: health) ?? health
+        }
         return out
     }
 }

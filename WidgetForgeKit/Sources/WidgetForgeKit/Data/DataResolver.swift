@@ -54,9 +54,15 @@ public struct DataResolver: Sendable {
                 group.addTask { (source.id, await self.fetch(source, state: state, parameters: params)) }
             }
             for await (id, result) in group {
+                let completedAt = Date()
                 switch result {
-                case .success(let v): ctx.values[id] = v
-                case .failure(let e): ctx.errors[id] = e.localizedDescription
+                case .success(let v):
+                    ctx.values[id] = v
+                    ctx.sourceHealth[id] = DataSourceHealth(lastSuccessAt: completedAt)
+                case .failure(let e):
+                    let message = e.localizedDescription
+                    ctx.errors[id] = message
+                    ctx.sourceHealth[id] = DataSourceHealth(lastError: message, lastErrorAt: completedAt)
                 }
             }
         }
