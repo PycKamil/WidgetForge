@@ -1,4 +1,3 @@
-import AppIntents
 import AppKit
 import Charts
 import SwiftUI
@@ -109,6 +108,7 @@ struct NodeView: View {
     let depth: Int
     @Environment(\.isRasterizing) private var isRasterizing
     @Environment(\.specActionButton) private var actionButton
+    @Environment(\.specLinkButton) private var linkButton
 
     var body: some View {
         // Depth guard stops cycles in generated specs from recursing forever.
@@ -217,12 +217,11 @@ struct NodeView: View {
             }
         case .link:
             if !isRasterizing, let url = URL(string: engine.render(node.url)) {
-                if #available(macOS 15.0, *), ["http", "https"].contains(url.scheme?.lowercased()) {
+                if let linkButton, ["http", "https"].contains(url.scheme?.lowercased()) {
                     // In a widget, a Link hands its URL to the WidgetForge app, which comes to the
-                    // front before passing it to the browser. A button running OpenURLIntent opens
-                    // the browser directly.
-                    Button(intent: OpenURLIntent(url)) { linkLabel(node) }
-                        .buttonStyle(.plain)
+                    // front before passing it to the browser. The host's button opens the browser
+                    // directly. (Not OpenURLIntent: chronod refuses it, as no metadata lists it.)
+                    linkButton.make(url, AnyView(linkLabel(node).contentShape(Rectangle())))
                 } else {
                     Link(destination: url) { linkLabel(node) }
                 }

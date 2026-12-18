@@ -199,6 +199,17 @@ public struct SpecActionButtonMaker: Sendable {
     }
 }
 
+/// Turns an http(s) `link` node's label into a control that opens the browser. The widget
+/// extension supplies a `Button(intent:)` running its own intent; without one, a `Link` is used.
+public struct SpecLinkButtonMaker: Sendable {
+    public let make: @MainActor @Sendable (URL, AnyView) -> AnyView
+
+    public init(_ make: @escaping @MainActor @Sendable (URL, AnyView) -> AnyView) {
+        self.make = make
+    }
+}
+
 public extension EnvironmentValues {
     @Entry var specActionButton: SpecActionButtonMaker? = nil
+    @Entry var specLinkButton: SpecLinkButtonMaker? = nil
 }

@@ -34,7 +34,15 @@ struct WidgetSpecQuery: EntityQuery {
     }
 
     func defaultResult() async -> WidgetSpecEntity? {
-        SpecStore().list().first.map { WidgetSpecEntity(WidgetInstance(document: $0)) }
+        SpecStore().list().first { $0.spec.effectiveLiveSeconds == nil }.map { WidgetSpecEntity(WidgetInstance(document: $0)) }
+    }
+}
+
+/// Options for the regular kind: live widgets belong to "WidgetForge Live", which the app
+/// reloads every second, so they're left out here.
+struct RegularWidgetOptions: DynamicOptionsProvider {
+    func results() async throws -> [WidgetSpecEntity] {
+        SpecStore().instances().filter { $0.spec.effectiveLiveSeconds == nil }.map(WidgetSpecEntity.init)
     }
 }
 
@@ -42,7 +50,7 @@ struct SelectWidgetIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Choose Widget"
     static let description = IntentDescription("Pick one of the widgets you designed in WidgetForge.")
 
-    @Parameter(title: "Widget")
+    @Parameter(title: "Widget", optionsProvider: RegularWidgetOptions())
     var widget: WidgetSpecEntity?
 
     @Parameter(title: "Refresh", default: .automatic)
@@ -113,6 +121,26 @@ struct WidgetActionIntent: AppIntent {
     }
 }
 
+/// Opens a `link` node's http(s) URL in the browser when it's clicked on the desktop. It's
+/// declared here, not taken from the system's OpenURLIntent, because chronod only runs intents
+/// listed in a bundle's App Intents metadata, and OpenURLIntent never made it into ours.
+struct OpenLinkIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open Link"
+    static let isDiscoverable = false
+
+    @Parameter(title: "URL") var url: URL
+
+    init() {}
+
+    init(url: URL) { self.url = url }
+
+    func perform() async throws -> some IntentResult {
+        let opened = await MainActor.run { NSWorkspace.shared.open(url) }
+        if !opened { log.error("could not open \(url.absoluteString, privacy: .public)") }
+        return .result()
+    }
+}
+
 // MARK: - Timeline
 
 private let log = Logger(subsystem: "WidgetForge", category: "widget")
@@ -147,10 +175,11 @@ struct SpecProvider: AppIntentTimelineProvider {
         return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(TimeInterval(minutes * 60))))
     }
 
-    /// The entry for the widget with `widgetID`, or for `fallback`'s pick when none is chosen yet.
+    /// The entry for the widget with `widgetID`, or for `fallback`'s pick when none is chosen yet
+    /// (by default the first widget that isn't live: live ones go in the live kind).
     static func entry(
         widgetID: UUID?, fetch: Bool, refreshMinutes: Int? = nil,
-        fallback: (SpecStore) -> WidgetDocument? = { $0.list().first }
+        fallback: (SpecStore) -> WidgetDocument? = { $0.list().first { $0.spec.effectiveLiveSeconds == nil } }
     ) async -> SpecEntry {
         let store = SpecStore()
         // Lets the app notice when this process outlived a rebuild and runs old code.
@@ -279,6 +308,9 @@ struct SpecWidgetView: View {
             SpecContentView(layout: layout, context: entry.context)
                 .environment(\.specActionButton, SpecActionButtonMaker { action, label in
                     AnyView(Button(intent: WidgetActionIntent(widgetID: entry.instanceID ?? doc.id, action: action)) { label }.buttonStyle(.plain))
+                })
+                .environment(\.specLinkButton, SpecLinkButtonMaker { url, label in
+                    AnyView(Button(intent: OpenLinkIntent(url: url)) { label }.buttonStyle(.plain))
                 })
                 .containerBackground(for: .widget) { SpecBackgroundView(doc.spec.background, context: entry.context) }
         } else if let doc = entry.document, let problem {

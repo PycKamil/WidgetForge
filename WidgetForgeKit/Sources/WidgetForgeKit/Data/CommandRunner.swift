@@ -35,9 +35,9 @@ public struct CommandRunner: Sendable {
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         // A login shell picks up the user's PATH from .zprofile; apps launched from Finder get a minimal one.
         process.arguments = ["-lc", command]
-        if !environment.isEmpty {
-            process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
-        }
+        var env = ProcessInfo.processInfo.environment
+        if let path = Self.userPath { env["PATH"] = path }
+        process.environment = env.merging(environment) { _, new in new }
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         let stdout = Pipe(), stderr = Pipe()
         process.standardOutput = stdout
@@ -87,6 +87,46 @@ public struct CommandRunner: Sendable {
     }
 
     private static func ms(since date: Date) -> Int { Int(Date().timeIntervalSince(date) * 1000) }
+
+    /// The PATH the user's interactive shell sets up, read once. A login shell alone skips
+    /// `.zshrc`, where nvm, `~/.local/bin` and the like are usually added, so a command such as
+    /// `claude` installed through nvm failed with "command not found" when the app was opened
+    /// from Finder rather than a terminal. Sourcing `.zshrc` on every run would slow live widgets.
+    static let userPath: String? = resolveUserPath()
+
+    private static func resolveUserPath() -> String? {
+        let marker = "__WF_PATH__"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        // Markers, because interactive startup files may print their own text.
+        process.arguments = ["-ilc", "printf '\\n\(marker)%s\(marker)\\n' \"$PATH\""]
+        process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        let stdout = Pipe()
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        var out = Data()
+        let reader = DispatchGroup()
+        reader.enter()
+        DispatchQueue.global().async { out = stdout.fileHandleForReading.readDataToEndOfFile(); reader.leave() }
+        do { try process.run() } catch {
+            log.error("could not read the shell's PATH: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+        let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: timer)
+        process.waitUntilExit()
+        timer.cancel()
+        reader.wait()
+        let text = String(decoding: out, as: UTF8.self)
+        let parts = text.components(separatedBy: marker)
+        guard parts.count >= 3, !parts[1].isEmpty else {
+            log.error("could not read the shell's PATH (exit \(process.terminationStatus, privacy: .public))")
+            return nil
+        }
+        log.info("using the shell's PATH: \(parts[1], privacy: .public)")
+        return parts[1]
+    }
 }
 
 public enum CommandError: LocalizedError {
