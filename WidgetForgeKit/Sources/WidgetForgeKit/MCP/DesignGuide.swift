@@ -88,7 +88,9 @@ public enum DesignGuide {
     secondary, accent, red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, \
     brown, gray, white, black. With the system background, prefer semantic colors so the widget \
     works in light and dark mode. With a custom background, choose explicit foreground colors with \
-    good contrast.
+    good contrast. Every color field has a dark twin — colorDark, backgroundColorDark, strokeDark, \
+    gradientDark — used when the widget renders in dark mode; add one when light and dark need \
+    different colors.
 
     Omit fields you don't use.
 
@@ -148,6 +150,8 @@ public enum DesignGuide {
     scaled to cover the widget and cropped. `colors[0]` shows until it loads or if it fails. \
     `dim` (0…1) lays black over it so white text stays legible; 0.2–0.4 suits photos. Example: \
     {"style": "image", "url": "https://example.com/bg.svg", "colors": ["#1E293B"], "dim": 0.3}
+    `colorsDark` replaces `colors` when the widget renders in dark mode (empty: both appearances \
+    share `colors`).
     The background belongs to the spec, not to a script's output, and is the same for every size. \
     For a background on just part of the layout, use backgroundColor/gradient on a node, or a \
     zstack whose first child is a shape or image.

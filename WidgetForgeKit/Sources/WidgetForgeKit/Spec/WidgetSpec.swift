@@ -155,24 +155,29 @@ public struct Background: Codable, Hashable, Sendable {
     /// Hex (`#RRGGBB`, `#RRGGBBAA`) or semantic color names; see `ColorParser`.
     /// For `image`, the first color shows until the image loads (and if it fails).
     public var colors: [String]
+    /// Colors for dark appearance; used when the widget renders in dark mode. Empty: `colors`
+    /// applies to both appearances.
+    public var colorsDark: [String]
     /// Image URL for the `image` style (template): PNG, JPEG, SVG, … up to the resolver's size limit.
     public var url: String
     /// 0…1: a black overlay drawn over an `image` background so light text stays legible.
     public var dim: Double?
 
-    public init(style: Style = .system, colors: [String] = [], url: String = "", dim: Double? = nil) {
+    public init(style: Style = .system, colors: [String] = [], colorsDark: [String] = [], url: String = "", dim: Double? = nil) {
         self.style = style
         self.colors = colors
+        self.colorsDark = colorsDark
         self.url = url
         self.dim = dim
     }
 
-    private enum CodingKeys: String, CodingKey { case style, colors, url, dim }
+    private enum CodingKeys: String, CodingKey { case style, colors, colorsDark, url, dim }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         style = (try? c.decodeIfPresent(Style.self, forKey: .style)) ?? .system
         colors = try c.decodeIfPresent([String].self, forKey: .colors) ?? []
+        colorsDark = try c.decodeIfPresent([String].self, forKey: .colorsDark) ?? []
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
         let d = try c.decodeIfPresent(Double.self, forKey: .dim)
         dim = d.flatMap { $0 > 0 ? min($0, 1) : nil }
@@ -183,6 +188,7 @@ public struct Background: Codable, Hashable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(style, forKey: .style)
         try c.encode(colors, forKey: .colors)
+        if !colorsDark.isEmpty { try c.encode(colorsDark, forKey: .colorsDark) }
         if !url.isEmpty { try c.encode(url, forKey: .url) }
         try c.encodeIfPresent(dim, forKey: .dim)
     }
@@ -322,7 +328,11 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
     public var design: Design?
     /// Foreground color (template, so it can depend on data, e.g. `{{x.change|sign:green:red}}`).
     public var color: String?
+    /// Dark-appearance foreground; used when the widget renders in dark mode, else `color`.
+    public var colorDark: String?
     public var backgroundColor: String?
+    /// Dark-appearance background fill; used when the widget renders in dark mode, else `backgroundColor`.
+    public var backgroundColorDark: String?
     public var alignment: Alignment?
     public var spacing: Double?
     public var padding: Double?
@@ -342,9 +352,13 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
     public var fillRule: FillRule?
     /// Outline color: the outline of a shape/path, or a border around any other node.
     public var stroke: String?
+    /// Dark-appearance outline/border color; used when the widget renders in dark mode, else `stroke`.
+    public var strokeDark: String?
     public var lineWidth: Double?
     /// Gradient colors: the fill of a shape/path, or the background of any other node.
     public var gradient: [String]?
+    /// Dark-appearance gradient colors; used when the widget renders in dark mode, else `gradient`.
+    public var gradientDark: [String]?
     /// Gradient direction in degrees: 0 runs left→right, 90 top→bottom (the default).
     public var gradientAngle: Double?
     /// Fixed size in points.
@@ -363,11 +377,13 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
         url: String? = nil, value: String? = nil, minValue: Double? = nil, maxValue: Double? = nil,
         series: String? = nil, chartStyle: ChartStyle? = nil, dateStyle: DateStyle? = nil,
         font: Font? = nil, fontSize: Double? = nil, weight: Weight? = nil, design: Design? = nil,
-        color: String? = nil, backgroundColor: String? = nil, alignment: Alignment? = nil,
+        color: String? = nil, colorDark: String? = nil,
+        backgroundColor: String? = nil, backgroundColorDark: String? = nil, alignment: Alignment? = nil,
         spacing: Double? = nil, padding: Double? = nil, cornerRadius: Double? = nil,
         lineLimit: Int? = nil, minScale: Double? = nil, fillWidth: Bool = false, fillHeight: Bool = false,
         shape: ShapeKind? = nil, d: String? = nil, viewBox: String? = nil, fillRule: FillRule? = nil,
-        stroke: String? = nil, lineWidth: Double? = nil, gradient: [String]? = nil, gradientAngle: Double? = nil,
+        stroke: String? = nil, strokeDark: String? = nil, lineWidth: Double? = nil,
+        gradient: [String]? = nil, gradientDark: [String]? = nil, gradientAngle: Double? = nil,
         width: Double? = nil, height: Double? = nil, opacity: Double? = nil, rotation: Double? = nil,
         offsetX: Double? = nil, offsetY: Double? = nil, action: NodeAction? = nil
     ) {
@@ -375,12 +391,14 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
         self.symbol = symbol; self.url = url; self.value = value; self.minValue = minValue
         self.maxValue = maxValue; self.series = series; self.chartStyle = chartStyle
         self.dateStyle = dateStyle; self.font = font; self.fontSize = fontSize; self.weight = weight
-        self.design = design; self.color = color; self.backgroundColor = backgroundColor
+        self.design = design; self.color = color; self.colorDark = colorDark
+        self.backgroundColor = backgroundColor; self.backgroundColorDark = backgroundColorDark
         self.alignment = alignment; self.spacing = spacing; self.padding = padding
         self.cornerRadius = cornerRadius; self.lineLimit = lineLimit; self.minScale = minScale
         self.fillWidth = fillWidth; self.fillHeight = fillHeight
         self.shape = shape; self.d = d; self.viewBox = viewBox; self.fillRule = fillRule
-        self.stroke = stroke; self.lineWidth = lineWidth; self.gradient = gradient
+        self.stroke = stroke; self.strokeDark = strokeDark; self.lineWidth = lineWidth
+        self.gradient = gradient; self.gradientDark = gradientDark
         self.gradientAngle = gradientAngle; self.width = width; self.height = height
         self.opacity = opacity; self.rotation = rotation; self.offsetX = offsetX; self.offsetY = offsetY
         self.action = action
@@ -419,7 +437,9 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
         weight = try enm(.weight, Weight.self)
         design = try enm(.design, Design.self)
         color = try str(.color)
+        colorDark = try str(.colorDark)
         backgroundColor = try str(.backgroundColor)
+        backgroundColorDark = try str(.backgroundColorDark)
         alignment = try enm(.alignment, Alignment.self)
         spacing = try num(.spacing)
         padding = try num(.padding)
@@ -433,8 +453,10 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
         viewBox = try str(.viewBox)
         fillRule = try enm(.fillRule, FillRule.self)
         stroke = try str(.stroke)
+        strokeDark = try str(.strokeDark)
         lineWidth = try num(.lineWidth).flatMap { $0 == 0 ? nil : $0 }
         gradient = try c.decodeIfPresent([String].self, forKey: .gradient).flatMap { $0.isEmpty ? nil : $0 }
+        gradientDark = try c.decodeIfPresent([String].self, forKey: .gradientDark).flatMap { $0.isEmpty ? nil : $0 }
         // Angles, rotation and offsets can be negative; only nil means unset.
         gradientAngle = try c.decodeIfPresent(Double.self, forKey: .gradientAngle)
         width = try num(.width).flatMap { $0 == 0 ? nil : $0 }

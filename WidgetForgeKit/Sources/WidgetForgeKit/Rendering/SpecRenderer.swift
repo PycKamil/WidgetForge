@@ -25,6 +25,7 @@ public struct SpecContentView: View {
 public struct SpecBackgroundView: View {
     let background: Background
     let context: DataContext
+    @Environment(\.colorScheme) private var colorScheme
 
     /// `context` supplies the downloaded image for an `image` background (and its URL bindings).
     public init(_ background: Background, context: DataContext = .empty) {
@@ -33,7 +34,8 @@ public struct SpecBackgroundView: View {
     }
 
     public var body: some View {
-        let colors = background.colors.compactMap(ColorParser.color)
+        let colors = (colorScheme == .dark && !background.colorsDark.isEmpty ? background.colorsDark : background.colors)
+            .compactMap(ColorParser.color)
         switch background.style {
         case .image:
             let fallback = colors.first ?? Color(nsColor: .windowBackgroundColor)
@@ -109,6 +111,7 @@ struct NodeView: View {
     @Environment(\.isRasterizing) private var isRasterizing
     @Environment(\.specActionButton) private var actionButton
     @Environment(\.specLinkButton) private var linkButton
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         // Depth guard stops cycles in generated specs from recursing forever.
@@ -143,8 +146,9 @@ struct NodeView: View {
         ForEach(Array(node.children.enumerated()), id: \.offset) { _, cid in child(cid) }
     }
 
-    private func color(_ template: String?) -> Color? {
-        ColorParser.color(engine.render(template))
+    /// Resolves a color template, preferring the dark twin when the widget renders in dark mode.
+    private func color(_ template: String?, _ dark: String? = nil) -> Color? {
+        ColorParser.color(engine.render(colorScheme == .dark ? dark ?? template : template))
     }
 
     @ViewBuilder
@@ -183,14 +187,14 @@ struct NodeView: View {
             let lo = node.minValue ?? 0
             let hi = max(node.maxValue ?? 100, lo + 0.0001)
             let v = min(max(engine.number(node.value) ?? lo, lo), hi)
-            RingGauge(fraction: (v - lo) / (hi - lo), value: v, label: engine.render(node.text), tint: color(node.color) ?? .accentColor)
+            RingGauge(fraction: (v - lo) / (hi - lo), value: v, label: engine.render(node.text), tint: color(node.color, node.colorDark) ?? .accentColor)
         case .progress:
             let lo = node.minValue ?? 0
             let hi = max(node.maxValue ?? 1, lo + 0.0001)
             let v = min(max(engine.number(node.value) ?? lo, lo), hi)
-            BarGauge(fraction: (v - lo) / (hi - lo), tint: color(node.color) ?? .accentColor)
+            BarGauge(fraction: (v - lo) / (hi - lo), tint: color(node.color, node.colorDark) ?? .accentColor)
         case .chart:
-            ChartNode(values: engine.series(node.series), style: node.chartStyle ?? .line, tint: color(node.color) ?? .accentColor,
+            ChartNode(values: engine.series(node.series), style: node.chartStyle ?? .line, tint: color(node.color, node.colorDark) ?? .accentColor,
                       minValue: node.minValue, maxValue: node.maxValue)
         case .shape:
             let radius = CGFloat(node.cornerRadius ?? 8)
@@ -235,8 +239,8 @@ struct NodeView: View {
     /// With only a stroke set, the shape is drawn as an outline.
     @ViewBuilder
     private func filled(_ shape: some Shape, _ node: Node, evenOdd: Bool = false) -> some View {
-        let stroke = color(node.stroke)
-        let fill = gradient(node) ?? color(node.color).map(AnyShapeStyle.init)
+        let stroke = color(node.stroke, node.strokeDark)
+        let fill = gradient(node) ?? color(node.color, node.colorDark).map(AnyShapeStyle.init)
         let lineWidth = CGFloat(node.lineWidth ?? 1)
         let rule = FillStyle(eoFill: evenOdd)
         if let stroke, fill == nil {
@@ -249,7 +253,8 @@ struct NodeView: View {
     }
 
     private func gradient(_ node: Node) -> AnyShapeStyle? {
-        let colors = (node.gradient ?? []).compactMap { color($0) }
+        let templates = colorScheme == .dark ? (node.gradientDark ?? node.gradient) : node.gradient
+        let colors = (templates ?? []).compactMap { color($0) }
         guard colors.count >= 2 else { return colors.first.map(AnyShapeStyle.init) }
         let radians = (node.gradientAngle ?? 90) * .pi / 180
         let dx = cos(radians) / 2, dy = sin(radians) / 2
@@ -265,7 +270,7 @@ struct NodeView: View {
         let outline = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let sized = view
             .font(font(node))
-            .foregroundStyle(color(node.color) ?? .primary)
+            .foregroundStyle(color(node.color, node.colorDark) ?? .primary)
             .lineLimit(node.lineLimit)
             .padding(CGFloat(node.padding ?? 0))
             // A fixed size larger than the content places it by `alignment` (centered when unset).
@@ -277,8 +282,8 @@ struct NodeView: View {
                 alignment: node.alignment?.frame ?? .leading
             )
         // Shapes use color/gradient/stroke as their own fill and outline; other nodes get them as background and border.
-        let background = isShape ? nil : (gradient(node) ?? color(node.backgroundColor).map(AnyShapeStyle.init))
-        let border = isShape ? nil : color(node.stroke)
+        let background = isShape ? nil : (gradient(node) ?? color(node.backgroundColor, node.backgroundColorDark).map(AnyShapeStyle.init))
+        let border = isShape ? nil : color(node.stroke, node.strokeDark)
         Group {
             if let background {
                 sized.background(background, in: outline)

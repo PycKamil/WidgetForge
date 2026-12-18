@@ -225,7 +225,8 @@ public struct SpecDiagnostics: Sendable {
                 for child in node.children where byID[child] == nil {
                     problems.append("\(layout.family.rawValue): node '\(node.id)' references missing child '\(child)'")
                 }
-                for t in [node.text, node.symbol, node.url, node.value, node.series, node.color, node.backgroundColor, node.d, node.stroke] {
+                for t in [node.text, node.symbol, node.url, node.value, node.series, node.color, node.colorDark,
+                          node.backgroundColor, node.backgroundColorDark, node.d, node.stroke, node.strokeDark] {
                     missing += engine.missingPaths(in: t)
                 }
                 if node.kind == .button {

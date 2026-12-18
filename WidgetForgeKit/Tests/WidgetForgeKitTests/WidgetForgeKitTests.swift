@@ -549,6 +549,59 @@ private let engine = TemplateEngine(context: sampleContext, locale: Locale(ident
 }
 
 
+@Suite struct DarkAppearanceTests {
+    @Test func darkTwinsDecodeAndEncode() throws {
+        let json = ##"{"id":"t","kind":"text","color":"#111111","colorDark":"#eee","backgroundColor":"#fff","backgroundColorDark":"#000","stroke":"red","strokeDark":"blue","gradient":["red","blue"],"gradientDark":["blue","red"]}"##
+        let node = try JSONDecoder().decode(Node.self, from: Data(json.utf8))
+        #expect(node.colorDark == "#eee" && node.backgroundColorDark == "#000" && node.strokeDark == "blue")
+        #expect(node.gradientDark == ["blue", "red"])
+        // Unset twins stay out of the encoding.
+        let plain = String(decoding: try JSONEncoder().encode(Node(id: "t", kind: .text, text: "x", color: "#111")), as: UTF8.self)
+        #expect(!plain.contains("Dark"))
+
+        let bg = Background(style: .solid, colors: ["#eee"], colorsDark: ["#111"])
+        let bgJSON = String(decoding: try JSONEncoder().encode(bg), as: UTF8.self)
+        #expect(bgJSON.contains("colorsDark"))
+        #expect(try JSONDecoder().decode(Background.self, from: Data(bgJSON.utf8)) == bg)
+        #expect(!String(decoding: try JSONEncoder().encode(Background()), as: UTF8.self).contains("colorsDark"))
+    }
+
+    @MainActor @Test func darkTwinsChangeTheRenderedPixels() throws {
+        let bgSpec = WidgetSpec(name: "x", background: Background(style: .solid, colors: ["#ffffff"], colorsDark: ["#000000"]),
+                                layouts: [Layout(family: .small, root: "s", nodes: [Node(id: "s", kind: .spacer)])])
+        #expect(try centerRed(bgSpec, .light) > 0.8)
+        #expect(try centerRed(bgSpec, .dark) < 0.2)
+
+        let colorSpec = WidgetSpec(name: "x", layouts: [Layout(family: .small, root: "s", nodes: [
+            Node(id: "s", kind: .shape, color: "#ffffff", colorDark: "#000000", fillWidth: true, fillHeight: true, shape: .rectangle),
+        ])])
+        #expect(try centerRed(colorSpec, .light) > 0.8)
+        #expect(try centerRed(colorSpec, .dark) < 0.2)
+
+        let gradientSpec = WidgetSpec(name: "x", layouts: [Layout(family: .small, root: "s", nodes: [
+            Node(id: "s", kind: .shape, fillWidth: true, fillHeight: true, shape: .rectangle, gradient: ["#ffffff"], gradientDark: ["#000000"]),
+        ])])
+        #expect(try centerRed(gradientSpec, .light) > 0.8)
+        #expect(try centerRed(gradientSpec, .dark) < 0.2)
+    }
+
+    @MainActor @Test func specsWithoutTwinsRenderIdenticallyInBothAppearances() throws {
+        let spec = WidgetSpec(name: "x", background: Background(style: .solid, colors: ["#ffffff"]),
+                              layouts: [Layout(family: .small, root: "t", nodes: [
+                                  Node(id: "t", kind: .text, text: "Hi", color: "#111111", gradient: ["#111111", "#222222"]),
+                              ])])
+        #expect(PNGRenderer.render(spec: spec, family: .small, context: .empty, colorScheme: .light)
+                == PNGRenderer.render(spec: spec, family: .small, context: .empty, colorScheme: .dark))
+    }
+
+    @MainActor private func centerRed(_ spec: WidgetSpec, _ scheme: ColorScheme) throws -> CGFloat {
+        let png = try #require(PNGRenderer.render(spec: spec, family: .small, context: .empty, colorScheme: scheme))
+        let rep = try #require(NSBitmapImageRep(data: png))
+        let c = try #require(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        return c.redComponent
+    }
+}
+
 @Suite struct ExtensionStatusTests {
     @Test func detectsExtensionRunningAnOlderBuild() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -40,7 +40,9 @@ public enum SpecSchema {
         "weight": {"type": "string", "enum": \(enumList(Node.Weight.self))},
         "design": {"type": "string", "enum": \(enumList(Node.Design.self))},
         "color": {"type": "string", "description": "Foreground: hex or semantic name (primary, secondary, green, …); may be a template."},
+        "colorDark": {"type": "string", "description": "Dark-appearance foreground; used when the widget renders in dark mode, else `color`."},
         "backgroundColor": {"type": "string", "description": "Fill behind this node (hex/semantic)."},
+        "backgroundColorDark": {"type": "string", "description": "Dark-appearance background fill; used when the widget renders in dark mode, else `backgroundColor`."},
         "alignment": {"type": "string", "enum": \(enumList(Node.Alignment.self))},
         "spacing": {"type": "number", "description": "Stack spacing in points."},
         "padding": {"type": "number", "description": "Padding in points."},
@@ -54,8 +56,10 @@ public enum SpecSchema {
         "viewBox": {"type": "string", "description": "Path coordinate space 'minX minY width height' (copy the SVG's viewBox). Default: the path bounds."},
         "fillRule": {"type": "string", "enum": \(enumList(Node.FillRule.self)), "description": "Path fill rule; evenodd cuts holes."},
         "stroke": {"type": "string", "description": "Outline color: shape/path outline, or a border around any other node (follows cornerRadius)."},
+        "strokeDark": {"type": "string", "description": "Dark-appearance outline/border color; used when the widget renders in dark mode, else `stroke`."},
         "lineWidth": {"type": "number", "description": "Stroke width in points (default 1)."},
         "gradient": {"type": "array", "items": {"type": "string"}, "description": "Gradient colors: fill of shape/path, background of other nodes."},
+        "gradientDark": {"type": "array", "items": {"type": "string"}, "description": "Dark-appearance gradient colors; used when the widget renders in dark mode, else `gradient`."},
         "gradientAngle": {"type": "number", "description": "Gradient direction in degrees: 0 left→right, 90 top→bottom (default)."},
         "width": {"type": "number", "description": "Fixed width in points."},
         "height": {"type": "number", "description": "Fixed height in points."},
@@ -119,6 +123,7 @@ public enum SpecSchema {
           "properties": {
             "style": {"type": "string", "enum": ["system", "solid", "linear", "radial", "image"], "description": "system: the standard widget background. solid: colors[0]. linear: gradient top-left→bottom-right. radial: gradient from the center. image: a picture at `url`, scaled to cover the widget and cropped."},
             "colors": {"type": "array", "items": {"type": "string"}, "description": "Hex or semantic colors. solid uses the first; gradients use all (2+). For image, the first is shown until the image loads. Empty for system."},
+            "colorsDark": {"type": "array", "items": {"type": "string"}, "description": "Colors for dark appearance; used when the widget renders in dark mode. Empty: `colors` applies to both appearances."},
             "url": {"type": "string", "description": "image style only: HTTPS URL of a PNG, JPEG, WebP or SVG (max 2 MB; may contain bindings)."},
             "dim": {"type": "number", "description": "image style only: 0…1 black overlay that keeps white text legible over busy images (0.2–0.4 is typical)."}
           }
