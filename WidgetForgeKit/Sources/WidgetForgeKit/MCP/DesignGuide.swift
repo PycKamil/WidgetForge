@@ -58,6 +58,9 @@ public enum DesignGuide {
     `{{item}}` a scalar item, and `{{index}}` the position, 0-based. Items keep binding into \
     other sources. At most 100 items render. Use for news lists, watchlists, checklists: a vstack \
     of rows, each row an hstack of a text "{{item.title}}" and a date node on "{{item.when}}".
+    - when (on any node): a condition template. The node hides when the condition resolves to \
+    false, 0, an empty string or an empty array; a missing binding keeps it visible. Use to show \
+    a row only while a threshold is crossed or a field exists.
     - text: `text` is a template string.
     - symbol: an SF Symbol name in `symbol` (for example "sun.max.fill", "bitcoinsign.circle.fill", \
     "arrow.up.right"). Size it with font/fontSize and color it with `color`.

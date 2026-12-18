@@ -221,13 +221,23 @@ public struct SpecDiagnostics: Sendable {
         for layout in spec.layouts {
             let byID = layout.nodesByID
             if byID[layout.root] == nil { problems.append("\(layout.family.rawValue): root '\(layout.root)' is not a node id") }
+            // `{{item.…}}` only exists inside a list's subtree, where the renderer binds it per
+            // row, so a static scan cannot resolve it there.
+            var listItemScope = Set<String>()
+            for node in layout.nodes where node.kind == .list {
+                var stack = node.children
+                while let id = stack.popLast() {
+                    if listItemScope.insert(id).inserted, let child = byID[id] { stack.append(contentsOf: child.children) }
+                }
+            }
             for node in layout.nodes {
                 for child in node.children where byID[child] == nil {
                     problems.append("\(layout.family.rawValue): node '\(node.id)' references missing child '\(child)'")
                 }
-                for t in [node.text, node.symbol, node.url, node.value, node.each, node.series, node.color, node.colorDark,
+                for t in [node.text, node.symbol, node.url, node.value, node.each, node.when, node.series, node.color, node.colorDark,
                           node.backgroundColor, node.backgroundColorDark, node.d, node.stroke, node.strokeDark] {
-                    missing += engine.missingPaths(in: t)
+                    let paths = engine.missingPaths(in: t)
+                    missing += listItemScope.contains(node.id) ? paths.filter { !$0.hasPrefix("item.") } : paths
                 }
                 if node.kind == .button {
                     if let action = node.action {

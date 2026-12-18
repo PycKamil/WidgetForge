@@ -311,6 +311,9 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
     /// Binding resolving to an array, for `list`: its children render once per item with
     /// `item` and `index` bound. At most 100 items render.
     public var each: String?
+    /// Condition template: the node hides when it resolves to false, 0, an empty string or an
+    /// empty array. A missing binding keeps the node visible.
+    public var when: String?
     /// Text content (template). For `date`: `now`, ISO-8601, or epoch seconds/ms (template).
     public var text: String?
     /// SF Symbol name (template), for `symbol`.
@@ -376,7 +379,7 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
     public var action: NodeAction?
 
     public init(
-        id: String, kind: Kind, children: [String] = [], each: String? = nil, text: String? = nil, symbol: String? = nil,
+        id: String, kind: Kind, children: [String] = [], each: String? = nil, when: String? = nil, text: String? = nil, symbol: String? = nil,
         url: String? = nil, value: String? = nil, minValue: Double? = nil, maxValue: Double? = nil,
         series: String? = nil, chartStyle: ChartStyle? = nil, dateStyle: DateStyle? = nil,
         font: Font? = nil, fontSize: Double? = nil, weight: Weight? = nil, design: Design? = nil,
@@ -390,7 +393,7 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
         width: Double? = nil, height: Double? = nil, opacity: Double? = nil, rotation: Double? = nil,
         offsetX: Double? = nil, offsetY: Double? = nil, action: NodeAction? = nil
     ) {
-        self.id = id; self.kind = kind; self.children = children; self.each = each; self.text = text
+        self.id = id; self.kind = kind; self.children = children; self.each = each; self.when = when; self.text = text
         self.symbol = symbol; self.url = url; self.value = value; self.minValue = minValue
         self.maxValue = maxValue; self.series = series; self.chartStyle = chartStyle
         self.dateStyle = dateStyle; self.font = font; self.fontSize = fontSize; self.weight = weight
@@ -426,6 +429,7 @@ public struct Node: Codable, Hashable, Sendable, Identifiable {
         kind = try c.decode(Kind.self, forKey: .kind)
         children = try c.decodeIfPresent([String].self, forKey: .children) ?? []
         each = try str(.each)
+        when = try str(.when)
         text = try str(.text)
         symbol = try str(.symbol)
         url = try str(.url)

@@ -7,6 +7,10 @@
     "colors": [
       "#312E81",
       "#7C3AED"
+    ],
+    "colorsDark": [
+      "#1E1B4B",
+      "#4C1D95"
     ]
   },
   "dataSources": [],

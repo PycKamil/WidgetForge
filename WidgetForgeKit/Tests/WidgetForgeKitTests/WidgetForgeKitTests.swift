@@ -641,6 +641,57 @@ private let engine = TemplateEngine(context: sampleContext, locale: Locale(ident
         #expect(SpecDiagnostics(spec: WidgetSpec(name: "x", layouts: [badEach]), context: sampleContext)
             .missingBindings == ["nope"])
     }
+
+    @Test func listItemBindingsStayInsideTheList() {
+        let layout = Layout(family: .medium, root: "root", nodes: [
+            Node(id: "root", kind: .vstack, children: ["list", "tail"]),
+            Node(id: "list", kind: .list, children: ["row"], each: "{{items}}"),
+            Node(id: "row", kind: .text, text: "{{item.title}}"),
+            Node(id: "tail", kind: .text, text: "{{outside}}"),
+        ])
+        #expect(SpecDiagnostics(spec: WidgetSpec(name: "x", layouts: [layout]), context: sampleContext)
+            .missingBindings == ["outside"])
+    }
+}
+
+@Suite struct WhenTests {
+    @Test func whenTruthiness() throws {
+        let ctx = DataContext(values: [
+            "flag": .bool(false), "on": .bool(true), "zero": .number(0), "two": .number(2),
+            "blank": .string("  "), "word": .string("false"), "name": .string("hi"),
+            "none": .null, "arr": .array([]),
+        ])
+        let engine = TemplateEngine(context: ctx, locale: Locale(identifier: "en_US"))
+        #expect(engine.isTrue(nil) && engine.isTrue(""))
+        #expect(engine.isTrue("{{flag}}") == false && engine.isTrue("{{on}}"))
+        #expect(engine.isTrue("{{zero}}") == false && engine.isTrue("{{two}}"))
+        #expect(engine.isTrue("{{blank}}") == false && engine.isTrue("{{word}}") == false)
+        #expect(engine.isTrue("{{name}}") && engine.isTrue("{{none}}") == false && engine.isTrue("{{arr}}") == false)
+        // A missing binding keeps the node visible.
+        #expect(engine.isTrue("{{missing}}"))
+        // `when` survives a decode round-trip.
+        let node = try JSONDecoder().decode(Node.self, from: Data(#"{"id":"n","kind":"text","when":"{{flag}}"}"#.utf8))
+        #expect(node.when == "{{flag}}")
+    }
+
+    @MainActor @Test func hiddenNodeRendersNothing() throws {
+        func spec(when: String?) -> WidgetSpec {
+            WidgetSpec(name: "x", layouts: [Layout(family: .medium, root: "s", nodes: [
+                Node(id: "s", kind: .vstack, children: ["a", "b"]),
+                Node(id: "a", kind: .text, text: "shown"),
+                Node(id: "b", kind: .text, when: when, text: "hidden"),
+            ])])
+        }
+        let ctx = DataContext(values: ["on": .bool(true), "off": .bool(false)])
+        let shown = try #require(PNGRenderer.render(spec: spec(when: "{{on}}"), family: .medium, context: ctx))
+        #expect(shown != PNGRenderer.render(spec: spec(when: "{{off}}"), family: .medium, context: ctx))
+    }
+
+    @Test func whenDiagnosticsReportMissingBinding() {
+        let layout = Layout(family: .small, root: "t", nodes: [Node(id: "t", kind: .text, when: "{{nope}}", text: "x")])
+        #expect(SpecDiagnostics(spec: WidgetSpec(name: "x", layouts: [layout]), context: sampleContext)
+            .missingBindings == ["nope"])
+    }
 }
 
 @Suite struct ExtensionStatusTests {

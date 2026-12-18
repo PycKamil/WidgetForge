@@ -5,13 +5,59 @@
   "dataSources": [
     {
       "id": "hn",
-      "url": "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=30&attributesToRetrieve=title,points,num_comments,objectID&attributesToHighlight="
+      "script": "// Front-page hits sorted by points and sliced per family. `failed` drives the placeholder:\n// a dead fetch reports it, and a missing binding keeps a `when` node visible, so the\n// placeholder also covers a source that never produced values.\nfunction load() {\n  const body = fetch(\"https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=30&attributesToRetrieve=title,points,num_comments,objectID&attributesToHighlight=\");\n  if (!body) return { failed: true };\n  const hits = (JSON.parse(body).hits || []).slice().sort((a, b) => b.points - a.points);\n  return { failed: false, top3: hits.slice(0, 3), top5: hits.slice(0, 5), top10: hits.slice(0, 10) };\n}\n"
     }
   ],
-  "families": [
-    "small",
-    "medium",
-    "large"
-  ],
-  "script": "const ORANGE = '#D9480F';\nconst Item = ({ story, children }) => (\n  <link url={'https://news.ycombinator.com/item?id=' + story.objectID} fillWidth>{children}</link>\n);\nconst Header = ({ big, columns }) => (\n  <hstack spacing={0} fillWidth>\n    <text fontSize={big} weight=\"heavy\" design=\"serif\" lineLimit={1} fillWidth>Hacker News</text>\n    {columns && <text fontSize={13} color=\"secondary\" width={56} alignment=\"trailing\">Points</text>}\n    {columns && <symbol symbol=\"bubble.left\" fontSize={14} color=\"secondary\" width={48} alignment=\"trailing\" />}\n  </hstack>\n);\n// lineLimit makes long titles end in … at full size, so every row keeps one font size.\nconst Row = ({ rank, story }) => (\n  <Item story={story}>\n    <hstack spacing={0} fillWidth>\n      <text fontSize={14} weight=\"semibold\" color={ORANGE} width={rank > 9 ? 26 : 22} alignment=\"leading\">{String(rank)}</text>\n      <text fontSize={14} lineLimit={1} fillWidth>{story.title}</text>\n      <text fontSize={14} weight=\"bold\" width={56} alignment=\"trailing\">{String(story.points)}</text>\n      <text fontSize={14} color=\"secondary\" width={48} alignment=\"trailing\">{String(story.num_comments)}</text>\n    </hstack>\n  </Item>\n);\nconst SmallRow = ({ rank, story }) => (\n  <Item story={story}>\n    <hstack spacing={6} fillWidth>\n      <text fontSize={13} weight=\"semibold\" color={ORANGE}>{String(rank)}</text>\n      <text fontSize={12} lineLimit={2} fillWidth>{story.title}</text>\n    </hstack>\n  </Item>\n);\nfunction render({ data, family }) {\n  if (!data.hn?.hits) {\n    return (\n      <vstack spacing={6} alignment=\"leading\" fillWidth fillHeight>\n        <Header big={family === 'small' ? 18 : 22} />\n        <text font=\"caption\" color=\"secondary\">Couldn't reach Hacker News.</text>\n        <spacer />\n      </vstack>\n    );\n  }\n  const top = [...data.hn.hits].sort((a, b) => b.points - a.points);\n  if (family === 'small') {\n    return (\n      <vstack spacing={7} alignment=\"leading\" fillWidth>\n        <Header big={18} />\n        {top.slice(0, 3).map((s, i) => <SmallRow rank={i + 1} story={s} />)}\n      </vstack>\n    );\n  }\n  if (family === 'large') {\n    return (\n      <vstack spacing={12} alignment=\"leading\" fillWidth fillHeight>\n        <Header big={28} columns />\n        {top.slice(0, 10).map((s, i) => <Row rank={i + 1} story={s} />)}\n        <spacer />\n      </vstack>\n    );\n  }\n  return (\n    <vstack spacing={4} alignment=\"leading\" fillWidth>\n      <Header big={22} columns />\n      {top.slice(0, 5).map((s, i) => <Row rank={i + 1} story={s} />)}\n    </vstack>\n  );\n}\n"
+  "families": ["small", "medium", "large"],
+  "layouts": [
+    {
+      "family": "small",
+      "root": "root",
+      "nodes": [
+        { "id": "root", "kind": "vstack", "children": ["head", "list", "err"], "spacing": 7, "alignment": "leading", "fillWidth": true },
+        { "id": "head", "kind": "text", "text": "Hacker News", "fontSize": 18, "weight": "heavy", "design": "serif", "lineLimit": 1 },
+        { "id": "list", "kind": "list", "each": "{{hn.top3}}", "children": ["row"] },
+        { "id": "row", "kind": "link", "url": "https://news.ycombinator.com/item?id={{item.objectID}}", "fillWidth": true, "children": ["rowTitle"] },
+        { "id": "rowTitle", "kind": "text", "text": "{{item.title}}", "fontSize": 12, "lineLimit": 2, "fillWidth": true },
+        { "id": "err", "kind": "text", "text": "Couldn't reach Hacker News.", "font": "caption", "color": "secondary", "when": "{{hn.failed}}" }
+      ]
+    },
+    {
+      "family": "medium",
+      "root": "root",
+      "nodes": [
+        { "id": "root", "kind": "vstack", "children": ["head", "list", "err"], "spacing": 4, "alignment": "leading", "fillWidth": true },
+        { "id": "head", "kind": "hstack", "children": ["title", "pts", "cmts"], "spacing": 0, "fillWidth": true },
+        { "id": "title", "kind": "text", "text": "Hacker News", "fontSize": 22, "weight": "heavy", "design": "serif", "lineLimit": 1, "fillWidth": true },
+        { "id": "pts", "kind": "text", "text": "Points", "fontSize": 13, "color": "secondary", "width": 56, "alignment": "trailing" },
+        { "id": "cmts", "kind": "symbol", "symbol": "bubble.left", "fontSize": 14, "color": "secondary", "width": 48, "alignment": "trailing" },
+        { "id": "list", "kind": "list", "each": "{{hn.top5}}", "children": ["row"] },
+        { "id": "row", "kind": "link", "url": "https://news.ycombinator.com/item?id={{item.objectID}}", "fillWidth": true, "children": ["line"] },
+        { "id": "line", "kind": "hstack", "children": ["t", "p", "c"], "spacing": 0, "fillWidth": true },
+        { "id": "t", "kind": "text", "text": "{{item.title}}", "fontSize": 14, "lineLimit": 1, "fillWidth": true },
+        { "id": "p", "kind": "text", "text": "{{item.points}}", "fontSize": 14, "weight": "bold", "width": 56, "alignment": "trailing" },
+        { "id": "c", "kind": "text", "text": "{{item.num_comments}}", "fontSize": 14, "color": "secondary", "width": 48, "alignment": "trailing" },
+        { "id": "err", "kind": "text", "text": "Couldn't reach Hacker News.", "font": "caption", "color": "secondary", "when": "{{hn.failed}}" }
+      ]
+    },
+    {
+      "family": "large",
+      "root": "root",
+      "nodes": [
+        { "id": "root", "kind": "vstack", "children": ["head", "list", "sp", "err"], "spacing": 10, "alignment": "leading", "fillWidth": true, "fillHeight": true },
+        { "id": "head", "kind": "hstack", "children": ["title", "pts", "cmts"], "spacing": 0, "fillWidth": true },
+        { "id": "title", "kind": "text", "text": "Hacker News", "fontSize": 28, "weight": "heavy", "design": "serif", "lineLimit": 1, "fillWidth": true },
+        { "id": "pts", "kind": "text", "text": "Points", "fontSize": 13, "color": "secondary", "width": 56, "alignment": "trailing" },
+        { "id": "cmts", "kind": "symbol", "symbol": "bubble.left", "fontSize": 14, "color": "secondary", "width": 48, "alignment": "trailing" },
+        { "id": "list", "kind": "list", "each": "{{hn.top10}}", "children": ["row"] },
+        { "id": "row", "kind": "link", "url": "https://news.ycombinator.com/item?id={{item.objectID}}", "fillWidth": true, "children": ["line"] },
+        { "id": "line", "kind": "hstack", "children": ["t", "p", "c"], "spacing": 0, "fillWidth": true },
+        { "id": "t", "kind": "text", "text": "{{item.title}}", "fontSize": 14, "lineLimit": 1, "fillWidth": true },
+        { "id": "p", "kind": "text", "text": "{{item.points}}", "fontSize": 14, "weight": "bold", "width": 56, "alignment": "trailing" },
+        { "id": "c", "kind": "text", "text": "{{item.num_comments}}", "fontSize": 14, "color": "secondary", "width": 48, "alignment": "trailing" },
+        { "id": "sp", "kind": "spacer" },
+        { "id": "err", "kind": "text", "text": "Couldn't reach Hacker News.", "font": "caption", "color": "secondary", "when": "{{hn.failed}}" }
+      ]
+    }
+  ]
 }

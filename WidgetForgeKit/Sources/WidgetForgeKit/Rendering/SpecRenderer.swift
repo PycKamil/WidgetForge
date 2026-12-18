@@ -125,7 +125,7 @@ struct NodeView: View {
                 } else {
                     spacer
                 }
-            } else {
+            } else if engine.isTrue(node.when) {
                 styled(node, content(node))
             }
         } else {

@@ -81,6 +81,23 @@ public struct TemplateEngine: Sendable {
         return [value]
     }
 
+    /// Truthiness of a `when` condition: `false`, `0`, an empty or "false" string, an empty
+    /// array or null hide the node; a missing binding keeps it visible.
+    public func isTrue(_ template: String?) -> Bool {
+        guard let template, !template.trimmingCharacters(in: .whitespaces).isEmpty else { return true }
+        guard let value = rawValue(template) else { return true }
+        switch value {
+        case .bool(let b): return b
+        case .number(let n): return n != 0
+        case .string(let s):
+            let t = s.trimmingCharacters(in: .whitespaces)
+            return !(t.isEmpty || t == "0" || t.lowercased() == "false")
+        case .array(let a): return !a.isEmpty
+        case .null: return false
+        case .object: return true
+        }
+    }
+
     /// A copy of the engine with `item` and `index` bound, for one repetition of a `list`
     /// node's children.
     public func rebinding(item: JSONValue, index: Int) -> TemplateEngine {
