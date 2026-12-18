@@ -57,6 +57,9 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
+        # Sparkle: an empty key leaves the updater off (local builds without Local.xcconfig).
+        SUFeedURL: $(SPARKLE_FEED_URL)
+        SUPublicEDKey: $(SPARKLE_PUBLIC_ED_KEY)
     entitlements:
       path: App/WidgetForge.entitlements
       properties:

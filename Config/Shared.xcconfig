@@ -9,7 +9,8 @@ BUNDLE_ID_PREFIX = com.widgetforge
 DEVELOPMENT_TEAM =
 
 // Sparkle updates come from the appcast asset on the latest published GitHub release.
-SPARKLE_FEED_URL = https://github.com/PycKamil/WidgetForge/releases/latest/download/appcast.xml
+// `$()` keeps xcconfig from reading the `//` in the URL as the start of a comment.
+SPARKLE_FEED_URL = https:/$()/github.com/PycKamil/WidgetForge/releases/latest/download/appcast.xml
 SPARKLE_PUBLIC_ED_KEY =
 
 #include? "Local.xcconfig"

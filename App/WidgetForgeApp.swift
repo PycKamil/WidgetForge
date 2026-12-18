@@ -1,6 +1,7 @@
 import SwiftUI
 import WidgetForgeKit
 import Sparkle
+import Combine
 
 @main
 struct WidgetForgeApp: App {
@@ -52,10 +53,7 @@ struct WidgetForgeApp: App {
             SidebarCommands()
             InspectorCommands()
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") {
-                    updaterController.checkForUpdates(nil)
-                }
-                .disabled(!updaterController.updater.canCheckForUpdates)
+                CheckForUpdatesButton(updater: updaterController.updater)
             }
             WidgetCommands(model: model)
         }
@@ -99,10 +97,7 @@ struct StatusMenu: View {
             model.refreshAllWidgets()
         }
         .disabled(model.documents.isEmpty)
-        Button("Check for Updates…") {
-            updaterController.checkForUpdates(nil)
-        }
-        .disabled(!updaterController.updater.canCheckForUpdates)
+        CheckForUpdatesButton(updater: updaterController.updater)
         Divider()
         Text(model.mcpEnabled ? "MCP server: \(model.mcpState.menuLabel)" : "MCP server: off")
         Toggle("Launch at Login", isOn: $launchAtLogin.isEnabled)
@@ -302,5 +297,33 @@ struct GeneralSettingsView: View {
         .formStyle(.grouped)
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Sparkle's `canCheckForUpdates` is KVO, not SwiftUI-observable, so mirror it here; otherwise
+/// the menu item keeps whatever state it had when the menu was first built.
+@MainActor
+final class CheckForUpdatesViewModel: ObservableObject {
+    @Published var canCheckForUpdates = false
+
+    init(updater: SPUUpdater) {
+        updater.publisher(for: \.canCheckForUpdates)
+            .receive(on: DispatchQueue.main)
+            .assign(to: &$canCheckForUpdates)
+    }
+}
+
+struct CheckForUpdatesButton: View {
+    @StateObject private var viewModel: CheckForUpdatesViewModel
+    private let updater: SPUUpdater
+
+    init(updater: SPUUpdater) {
+        self.updater = updater
+        _viewModel = StateObject(wrappedValue: CheckForUpdatesViewModel(updater: updater))
+    }
+
+    var body: some View {
+        Button("Check for Updates…", action: updater.checkForUpdates)
+            .disabled(!viewModel.canCheckForUpdates)
     }
 }

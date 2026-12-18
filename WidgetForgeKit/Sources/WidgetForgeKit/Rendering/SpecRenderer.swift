@@ -115,7 +115,7 @@ struct NodeView: View {
 
     var body: some View {
         // Depth guard stops cycles in generated specs from recursing forever.
-        if depth < 32, let node = nodes[id] {
+        if depth < 32, let node = nodes[id], engine.isTrue(node.when) {
             if node.kind == .spacer {
                 // A Spacer wrapped in modifiers stops acting like one: an HStack then splits its
                 // width evenly between the spacer and its siblings, squeezing and wrapping text.
@@ -125,7 +125,7 @@ struct NodeView: View {
                 } else {
                     spacer
                 }
-            } else if engine.isTrue(node.when) {
+            } else {
                 styled(node, content(node))
             }
         } else {

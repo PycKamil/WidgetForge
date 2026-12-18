@@ -444,13 +444,14 @@ final class AppModel {
         if !ctx.errors.isEmpty {
             log.warning("errors for \(doc.spec.name, privacy: .public): \(ctx.errors, privacy: .public)")
         }
-        var saved = ctx.merged(withFallback: store.loadCommandResults(instance.id))
+        let previous = store.loadCommandResults(instance.id)
+        // A failed command keeps its last good value while the failure timestamp is recorded.
+        var saved = ctx.merged(withFallback: previous)
         saved.values = saved.values.filter { ids.contains($0.key) }
         saved.sourceHealth = saved.sourceHealth.filter { ids.contains($0.key) }
         saved.errors = ctx.errors.filter { ids.contains($0.key) }
-        saved.fetchedAt = Date()
-        // A failed command keeps its last good value while the failure timestamp is recorded.
-        saved.values.merge(fresh) { _, new in new }
+        // Only new output counts as a fetch; otherwise the widget would treat stale values as fresh.
+        saved.fetchedAt = fresh.isEmpty ? (previous?.fetchedAt ?? .distantPast) : Date()
         store.saveCommandResults(saved, for: instance.id)
         if fresh.isEmpty {
             log.error("no values resolved for \(doc.spec.name, privacy: .public): \(ctx.errors, privacy: .public)")
