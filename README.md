@@ -97,7 +97,7 @@ Most widgets read public JSON APIs: a data source with a `url` (optionally with 
 ```
 
 - **Approval:** a command never runs until you approve it in the app. A banner on the widget lists pending commands. Approval is tied to the exact command text, so if the AI changes the command, it needs approval again.
-- **Where it runs:** only in the app, because the widget extension is sandboxed. While the app is open, it reruns each command on the widget's refresh interval and passes the output to the desktop widget. When the app is closed, the widget shows the last result.
+- **Where it runs:** only in the app, because the widget extension is sandboxed. While the app is open, it reruns each command on the widget's refresh interval, or right away when you click a `refresh` button, and passes the output to the desktop widget. When the app is closed, the widget shows the last result.
 - **Failures:** a non-zero exit, a timeout (90 s) or output over 1 MB counts as a failure. The widget then keeps the previous value.
 
 A command doesn't have to print JSON. `Examples/claude-usage.json` runs `claude -p /usage`, gets its plain text as a string, and parses it in the widget's script, so no helper program is needed.

@@ -19,6 +19,7 @@ final class AppModel {
     private var runningCommands: Set<UUID> = []
     private var scheduler: Task<Void, Never>?
     private var liveScheduler: Task<Void, Never>?
+    private var commandRequestWatcher: (any DispatchSourceFileSystemObject)?
     var documents: [WidgetDocument] = []
     var selection: UUID? {
         didSet {
@@ -76,6 +77,7 @@ final class AppModel {
         restartServer()
         startCommandScheduler()
         startLiveScheduler()
+        startCommandRequestWatcher()
         repairRegistrationsInBackground()
         startExtensionMonitor()
     }
@@ -321,10 +323,12 @@ final class AppModel {
 
     /// Runs a widget button clicked in the app's preview, exactly as a click on the desktop would.
     func perform(_ action: NodeAction, for id: UUID) {
-        store.perform(action, for: id)
         if action.changesState {
+            store.perform(action, for: id)
             stateRevision += 1
         } else {
+            // The editor's reload runs the commands itself, so only the timeline is asked to refetch.
+            store.requestRefresh(id)
             NotificationCenter.default.post(name: .reloadWidgetData, object: nil)
         }
         reloadWidgets(kindOnly: true)
@@ -381,6 +385,37 @@ final class AppModel {
                     await self.refreshCommands(for: instance)
                 }
                 try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+
+    /// Runs a widget's commands as soon as its refresh button is clicked on the desktop. The
+    /// click runs in the widget extension, which leaves a request in the store's state directory.
+    private func startCommandRequestWatcher() {
+        // Clicks made while the app was closed: the scheduler runs every command at launch anyway.
+        _ = store.consumeCommandRunRequests()
+        try? FileManager.default.createDirectory(at: store.stateDirectory, withIntermediateDirectories: true)
+        let descriptor = open(store.stateDirectory.path, O_EVTONLY)
+        guard descriptor >= 0 else {
+            log.error("can't watch for refresh clicks: errno \(errno, privacy: .public)")
+            return
+        }
+        let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+        watcher.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.runRequestedCommands() }
+        }
+        watcher.setCancelHandler { close(descriptor) }
+        watcher.resume()
+        commandRequestWatcher = watcher
+    }
+
+    private func runRequestedCommands() {
+        for instance in store.consumeCommandRunRequests().compactMap({ store.instance($0) }) {
+            log.info("refresh clicked for \(instance.displayName, privacy: .public)")
+            Task { await refreshCommands(for: instance, force: true) }
+            // A variant shares the output of the commands that don't read its parameters.
+            if instance.isVariant, instance.spec.dataSources.contains(where: { $0.isCommand && !$0.readsParameters }) {
+                Task { await refreshCommands(for: WidgetInstance(document: instance.document), force: true) }
             }
         }
     }
