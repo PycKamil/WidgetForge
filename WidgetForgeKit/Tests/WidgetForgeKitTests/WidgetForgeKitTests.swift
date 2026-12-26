@@ -998,6 +998,30 @@ private let engine = TemplateEngine(context: sampleContext, locale: Locale(ident
         #expect(!store.consumeRefreshRequest(doc.id))
     }
 
+    /// The extension can't run commands, so a refresh click also has to reach the app.
+    @Test func refreshAsksTheAppToRunCommands() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SpecStore(root: root)
+        let command = WidgetDocument(prompts: [], spec: WidgetSpec(name: "Usage", dataSources: [DataSource(id: "c", command: "date")], layouts: []))
+        let web = WidgetDocument(prompts: [], spec: WidgetSpec(name: "Web", dataSources: [DataSource(id: "w", url: "https://example.com")], layouts: []))
+        try store.save(command)
+        try store.save(web)
+        #expect(store.consumeCommandRunRequests().isEmpty)
+
+        store.perform(NodeAction(type: .refresh), for: command.id)
+        store.perform(NodeAction(type: .refresh), for: web.id)
+        // The extension's timeline takes its own marker first; the app's must survive that.
+        #expect(store.consumeRefreshRequest(command.id))
+        #expect(store.consumeRefreshRequest(web.id))
+        #expect(store.consumeCommandRunRequests() == [command.id])
+        #expect(store.consumeCommandRunRequests().isEmpty)
+
+        store.perform(NodeAction(type: .refresh), for: command.id)
+        store.delete(command.id)
+        #expect(store.consumeCommandRunRequests().isEmpty)
+    }
+
     @Test func scriptSourcesSeeButtonState() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

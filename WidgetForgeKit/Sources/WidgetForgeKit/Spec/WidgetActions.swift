@@ -140,11 +140,13 @@ public extension SpecStore {
         }
     }
 
-    /// Runs a button's action for a widget. Refresh only asks the next timeline to refetch.
+    /// Runs a button's action for a widget. Refresh asks the next timeline to refetch, and the
+    /// app to run the widget's commands, because the extension can't.
     /// `id` is a widget's or a variant's: each keeps its own state.
     func perform(_ action: NodeAction, for id: UUID) {
         guard action.changesState else {
             requestRefresh(id)
+            if instance(id)?.spec.dataSources.contains(where: { $0.isCommand }) == true { requestCommandRun(id) }
             return
         }
         guard let spec = instance(id)?.spec else { return }
@@ -173,17 +175,42 @@ public extension SpecStore {
         return true
     }
 
+    /// Asks the app to run a widget's commands now. Kept apart from the refresh marker, which the
+    /// extension's next timeline removes.
+    func requestCommandRun(_ id: UUID) {
+        try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        try? Data().write(to: commandRunURL(id))
+    }
+
+    /// The widgets and variants whose commands were requested since the last call.
+    func consumeCommandRunRequests() -> Set<UUID> {
+        let files = (try? FileManager.default.contentsOfDirectory(at: stateDirectory, includingPropertiesForKeys: nil)) ?? []
+        let requests = files.filter { $0.pathExtension == Self.commandRunExtension }
+        for file in requests { try? FileManager.default.removeItem(at: file) }
+        return Set(requests.compactMap { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) })
+    }
+
     internal func deleteState(_ id: UUID) {
         try? FileManager.default.removeItem(at: stateURL(id))
         try? FileManager.default.removeItem(at: refreshURL(id))
+        try? FileManager.default.removeItem(at: commandRunURL(id))
     }
 
+    /// Holds button state and refresh requests. The app watches it for command run requests.
+    var stateDirectory: URL { root.appendingPathComponent("state", isDirectory: true) }
+
+    private static var commandRunExtension: String { "run-commands" }
+
     private func stateURL(_ id: UUID) -> URL {
-        root.appendingPathComponent("state", isDirectory: true).appendingPathComponent("\(id.uuidString).json")
+        stateDirectory.appendingPathComponent("\(id.uuidString).json")
     }
 
     private func refreshURL(_ id: UUID) -> URL {
-        root.appendingPathComponent("state", isDirectory: true).appendingPathComponent("\(id.uuidString).refresh")
+        stateDirectory.appendingPathComponent("\(id.uuidString).refresh")
+    }
+
+    private func commandRunURL(_ id: UUID) -> URL {
+        stateDirectory.appendingPathComponent("\(id.uuidString).\(Self.commandRunExtension)")
     }
 }
 
